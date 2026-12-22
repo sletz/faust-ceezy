@@ -231,10 +231,10 @@ See [`docs/cpu-comparison.md`](docs/cpu-comparison.md): the original patch
 and the port on the same workloads (eight one-line voices, four two-line
 voices, a bass line, idle), as ahead-of-time C++, JIT and WebAssembly, all
 rendering the same sound. With eight one-line voices sounding, the faust-rs
-C++ is a tie with the Cmajor C++ (262 against 252 ns a frame, 1.3 % of an
-Apple M5 core: line 2 runs under `ondemand`, 411 without), 1.25× with
-two-line voices; idle, it costs less (4 against 7 ns). The web version
-spends 5.7 % of a core with eight voices in Node.
+C++ is 1.1× the Cmajor C++ (274 against 249 ns a frame, 1.3 % of an Apple
+M5 core: line 2 runs under `ondemand`, 360 without), 1.3× with two-line
+voices; idle, it costs less (5 against 7 ns). The web version spends 6.5 %
+of a core with eight voices in Node.
 
 ## JUCE plugin
 

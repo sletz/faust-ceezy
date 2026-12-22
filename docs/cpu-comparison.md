@@ -49,17 +49,33 @@ parity tests say sample by sample.
 
 | engine | 8-voices | 4-voices-2-lines | bass-line | idle |
 | --- | --- | --- | --- | --- |
-| cmajor-cpp | 252 (1.21 %) | 193 (0.93 %) | 32 (0.15 %) | 7 (0.03 %) |
-| faustrs-cpp | 262 (1.26 %) | 244 (1.17 %) | 38 (0.18 %) | 4 (0.02 %) |
-| faust-cpp | 396 (1.90 %) | 247 (1.18 %) | 56 (0.27 %) | 4 (0.02 %) |
-| faustrs_always-cpp | 411 (1.97 %) | 235 (1.13 %) | 57 (0.27 %) | 4 (0.02 %) |
-| cmajor-jit | 193 (0.93 %) | 180 (0.87 %) | 34 (0.16 %) | 18 (0.09 %) |
-| faustrs-cranelift | 771 (3.70 %) | 743 (3.57 %) | 140 (0.67 %) | 8 (0.04 %) |
-| faustrs-wasm | 1183 (5.68 %) | 1227 (5.89 %) | 175 (0.84 %) | 8 (0.04 %) |
+Measured on commit 9d44012 (the shared vibrato and noise, `retarget()`
+every 32 frames).
 
-Before line 2 ran under `ondemand` (commit 4aaf070, the same machine and
-tools), the faust-rs rows were: C++ 403 / 231 / 57 / 4, Cranelift
-1382 / 743 / 241 / 8, WASM 2176 / 1210 / 309 / 8.
+| engine | 8-voices | 4-voices-2-lines | bass-line | idle |
+| --- | --- | --- | --- | --- |
+| cmajor-cpp | 249 (1.20 %) | 193 (0.93 %) | 31 (0.15 %) | 7 (0.03 %) |
+| faustrs-cpp | 274 (1.31 %) | 250 (1.20 %) | 43 (0.20 %) | 5 (0.03 %) |
+| faust-cpp | 354 (1.70 %) | 240 (1.15 %) | 53 (0.25 %) | 5 (0.03 %) |
+| faustrs_always-cpp | 360 (1.73 %) | 214 (1.03 %) | 54 (0.26 %) | 5 (0.03 %) |
+| cmajor-jit | 195 (0.93 %) | 185 (0.89 %) | 28 (0.13 %) | 9 (0.04 %) |
+| faustrs-cranelift | 819 (3.93 %) | 729 (3.50 %) | 135 (0.65 %) | 8 (0.04 %) |
+| faustrs-wasm | 1355 (6.50 %) | 1338 (6.42 %) | 211 (1.01 %) | 16 (0.08 %) |
+
+Earlier rows, the same machine and tools:
+
+- commit 7c2bd5a (line 2 under `ondemand`, the envelopes reading the panel
+  at every frame, no shared vibrato or noise): faust-rs C++ 262 / 244 / 38 /
+  4, faust C++ 396 / 247 / 56 / 4, faust-rs without `ondemand` 411 / 235 /
+  57 / 4, Cranelift 771 / 743 / 140 / 8, WASM 1183 / 1227 / 175 / 8;
+- commit 4aaf070 (line 2 on every frame): faust-rs C++ 403 / 231 / 57 / 4,
+  Cranelift 1382 / 743 / 241 / 8, WASM 2176 / 1210 / 309 / 8.
+
+The two envelope values more per stage (target, increment) and the 32-frame
+count cost about 5 % in the faust-rs C++ (262 → 274) and 15 % in the
+WebAssembly engine (1183 → 1355), which also keeps the processor's vibrato,
+follow count and noise frame by frame in JavaScript, and saves the playing
+voices before each block (idle 8 → 16 ns).
 
 Run-to-run spread on this machine is a few percent; read differences under
 ~10 % as ties. The idle row of `cmajor-jit` is the difference of two renders
@@ -67,30 +83,29 @@ of a few milliseconds each, mostly start-up noise.
 
 ## Reading
 
-- **Ahead-of-time C++, one line.** The faust-rs C++ is a tie with the
-  Cmajor C++ with eight one-line voices (262 against 252), 1.2× on the bass
-  line.
+- **Ahead-of-time C++, one line.** The faust-rs C++ is 1.1× the Cmajor
+  C++ with eight one-line voices (274 against 249), 1.4× on the bass line.
 - **What `ondemand` changed.** `render()` skips line 2 when the tone has
   one (`if (line == 1 && ! twoLines) break;`). The Faust voice computed it on
   every frame and threw it away: a voice of one line cost about 85 % of a
   voice of two, 1.6× the Cmajor C++. Under `ondemand`, clocked by Line
   Select and by the note events, line 2 costs nothing for a one-line tone:
-  411 → 262 with faust-rs (`faustrs_always-cpp` against `faustrs-cpp`), and
+  360 → 274 with faust-rs (`faustrs_always-cpp` against `faustrs-cpp`), and
   the voice of one line now costs about half the voice of two, as in Cmajor.
-  The test of the clock is a few percent on two-line tones (235 → 244). The
-  two Faust compilers are a tie on the same code (`faust-cpp` and
-  `faustrs_always-cpp`).
-- **Two lines.** With four two-line voices, Faust is 1.25× the Cmajor C++
-  (244 against 193).
+  The test of the clock costs on two-line tones (214 → 250 here, 235 → 244
+  on 7c2bd5a). The two Faust compilers are a tie on the same code
+  (`faust-cpp` and `faustrs_always-cpp`).
+- **Two lines.** With four two-line voices, Faust is 1.3× the Cmajor C++
+  (250 against 193).
 - **Idle.** Both hosts skip silent voices; the Faust engine also skips the
-  voice loop, so an idle instrument costs 4 ns a frame against Cmajor's 7.
+  voice loop, so an idle instrument costs 5 ns a frame against Cmajor's 7.
 - **JIT.** `cmaj render`'s LLVM JIT is faster than the Cmajor C++ built here
-  (193 against 252), probably because it compiles for the host CPU, which
+  (195 against 249), probably because it compiles for the host CPU, which
   `clang++ -O3` without `-march=native` does not. The faust-rs Cranelift JIT
   at level 0 is about 3× its C++.
-- **WebAssembly.** The web version costs 4.5 to 5× the native faust-rs C++
-  in Node's V8: 5.7 % of a core with eight voices sounding (10.4 % before
-  `ondemand`), 0.8 % for a bass line. That is what the page's AudioWorklet
+- **WebAssembly.** The web version costs about 5× the native faust-rs C++
+  in Node's V8: 6.5 % of a core with eight voices sounding (10.4 % before
+  `ondemand`), 1 % for a bass line. That is what the page's AudioWorklet
   spends, and well inside a real-time budget.
 - **Not measured here.** The Faust code compiled to Cmajor (`faust -lang
   cmajor-poly`), which the TX81Z port measured: ceezy's voice needs a host
