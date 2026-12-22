@@ -17,7 +17,7 @@ validation and its known differences with the original.
 make check        # compile dsp/ (faust-rs; faust without ondemand), ondemand vs no ondemand to the bit, the 144 parameters vs Cmajor, presets up to date
 make parity       # dsp/ (faustprobe, 8 voices + effect) vs cmaj render, 241 cases within -60 dB
 make web          # the WebAssembly modules with faust-rs (web/dsp, not tracked)
-make web-check    # the web engine in Node vs cmaj render, 260 cases
+make web-check    # the web engine in Node vs cmaj render, 267 cases
 make juce-check   # the plugin engine (C++ of faust-rs) vs cmaj render, the cases of web-check
 make check-robust # faustcheck 0.3 or later (python3 -m pip install faustcheck): check-extremes, check-jumps, check-reinit, check-long, check-sr
 make juce JUCE_DIR=~/JUCE  # the AU, VST3 and standalone plugin; make juce-snapshot checks it offscreen

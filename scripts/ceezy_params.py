@@ -72,7 +72,9 @@ def list_faust_params(faustprobe, dsp):
 # Controls of the voice that are not parameters of the patch: what a host
 # sets (the note, the gate, the two flags of the allocation) and the MIDI
 # pitch wheel, which Cmajor reads from its MIDI input.
-VOICE_CONTROLS = {"/Ceezy/key", "/Ceezy/gate", "/Ceezy/damp", "/Ceezy/glides", "/Ceezy/Pitch_Wheel"}
+VOICE_CONTROLS = {"/Ceezy/key", "/Ceezy/gate", "/Ceezy/damp", "/Ceezy/glides", "/Ceezy/Pitch_Wheel",
+                  "/Ceezy/vibrato_sync", "/Ceezy/vibrato_phase", "/Ceezy/vibrato_wait", "/Ceezy/noise_sync",
+                  "/Ceezy/noise_seed_hi", "/Ceezy/noise_seed_lo", "/Ceezy/noise_stride"}
 
 
 def check_faust_params(faustprobe="faustprobe"):

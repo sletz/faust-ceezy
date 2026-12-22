@@ -36,9 +36,10 @@ import parity  # noqa: E402
 
 NODE = os.environ.get("NODE", "node")
 
-# Known differences (README), measured but not judged; none at present (the
-# noise and vibrato cases of tests/parity.py's informative_cases() are not run
-# here).
+# Known differences (README), measured but not judged; none at present. The
+# noise and vibrato cases that are informative in tests/parity.py (one per
+# voice in a Faust polyphonic host) are judged here: the engines hand the
+# voices the processor's (web:noise-*, web:vibrato-*).
 INFORMATIVE = set()
 
 
@@ -91,6 +92,22 @@ def web_cases():
         ("pitch-wheel-moves", {"bendRange": 12}, notes((20, 900, 57)) + [(300, [0xE0, 0, 0]), (600, [0xE0, 127, 127])],
          1100),
         ("velocity-zero-note-off", {}, [on(20, 60), (300, [0x90, 60, 0])], 600),
+        # One random state for the processor, drawn by the voices in turn
+        ("noise-drum-chord", tone("NOISE DRUM"), notes(*[(20, 900, p) for p in (48, 55, 60, 64)]), 2200),
+        ("noise-staggered", tone("NOISE DRUM"),
+         notes((20, 700, 48), (47, 1100, 55), (93, 500, 60), (151, 1300, 64)), 2200),
+        ("noise-stealing", {**tone("NOISE DRUM"), "dca1End": 8, "dca2End": 8},
+         notes(*[(20 + 70 * k, 900 + 40 * k, 45 + 3 * k) for k in range(7)]), 2000),
+        ("noise-short-tails", {**adsr("dca2", "99/99,40/0"), "lineSelect": 3, "noise": 1},
+         notes(*[(20 + 13 * k, 200 + 61 * k, 50 + 2 * k) for k in range(4)]) + notes((900, 1200, 57)), 1600),
+        # One vibrato for the processor, started again by a key that is alone
+        ("vibrato-overlap", {"vibratoOn": 1, "vibratoRate": 60, "vibratoDepth": 30},
+         notes((20, 400, 48), (600, 1000, 60), (300, 900, 55)), 1200),
+        ("vibrato-delay-chord", {"vibratoOn": 1, "vibratoRate": 80, "vibratoDepth": 40, "vibratoDelay": 30},
+         notes((20, 900, 48), (250, 1100, 55), (700, 1300, 60), (1500, 1800, 64)), 2000),
+        ("vibrato-waiting-voice", {**adsr("dca1", "99/99s,20/0"), "vibratoOn": 1, "vibratoRate": 70,
+                                   "vibratoDepth": 50, "vibratoWave": 1},
+         notes(*[(20 + 30 * k, 1000, 40 + k) for k in range(8)]) + notes((400, 1200, 70)), 1500),
     ]
     return cases
 

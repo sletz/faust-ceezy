@@ -26,7 +26,7 @@ help:
 	  '  make params       Rewrite web/ceezy-params.json from the Cmajor annotations' \
 	  '  make presets      Rewrite presets/tones.json from the panel source (CeezyPanel.cpp)' \
 	  '  make web          Compile the WebAssembly modules with faust-rs (web/dsp, not tracked)' \
-	  '  make web-check    The web engine (WASM in Node, Cmajor-style voice allocation) vs the original patch, 260 cases' \
+	  '  make web-check    The web engine (WASM in Node, Cmajor-style voice allocation) vs the original patch, 267 cases' \
 	  '  make web-serve    Serve the web version at http://127.0.0.1:$(PORT)/web/' \
 	  '  make pages        Rebuild web/dsp and commit web/ to the gh-pages branch (then git push origin gh-pages)' \
 	  '  make cpp          Export the voice and the output stage to generated/ (C++)' \

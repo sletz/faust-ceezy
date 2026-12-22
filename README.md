@@ -43,8 +43,8 @@ tests), CMake and a C++17 compiler (JUCE plugin).
 make help          # the list of targets
 make check         # compile dsp/ (faust-rs; faust without ondemand), compare the parameters with Cmajor
 make parity        # the Faust voice vs the original patch, 241 cases
-make web-check     # the web engine vs the original patch, 260 cases
-make juce-check    # the plugin engine (C++) vs the original patch, 260 cases
+make web-check     # the web engine vs the original patch, 267 cases
+make juce-check    # the plugin engine (C++) vs the original patch, 267 cases
 make check-robust  # the port as a Faust program: extremes, jumps, reinit, long, sr (faustcheck)
 make web-serve     # http://127.0.0.1:8090/web/
 make juce JUCE_DIR=~/JUCE   # the plugin
@@ -104,8 +104,17 @@ processor does with them: eight voices, four with two lines, the first free
 voice else the one that started first; a sounding voice is damped and starts
 its note on the frame after its volume is done; solo (and Tone Mix) on one
 voice with the keys held and the portamento between them; the MIDI channel;
-all notes off. A generic Faust polyphonic host (`mydsp_poly`, faustprobe
-`--nvoices 8`) plays the voice with its own allocation (below).
+all notes off. They also keep what the processor has once for all its
+voices, and hand it to them through hidden controls: the vibrato
+(`vibrato()`: its phase and its delay, to a voice that begins and to every
+voice that sounds when a key alone starts it again) and the random state of
+the noise (`noiseState`, drawn by the voices in turn: each voice gets the
+state before its next draw and the number of voices that draw between two of
+its own, and jumps the generator by that many steps; a block in which a
+voice falls silent is rendered again from that frame, where the order of the
+draws changes). A generic Faust polyphonic host (`mydsp_poly`, faustprobe
+`--nvoices 8`) plays the voice with its own allocation, and each voice has
+its own vibrato and noise (below).
 
 ## Validation
 
@@ -124,24 +133,29 @@ tuning, the MIDI pitch wheel, volume, extreme notes, and 4 tones, portamento
 and vibrato at 44.1 and 96 kHz. The one case above −100 dB is vibrato at
 rate and depth 99, at −63.5 dB.
 
-Two more cases are measured, not judged, because the port differs there on
-purpose (below): a chord of the noise tone (one noise generator per voice:
-max error +0.3 dB, rms −27 dB) and a chord whose vibrato starts at two
-times (one vibrato per voice: −39.6 dB).
+Two more cases are measured, not judged, because a generic Faust host
+differs there (below): a chord of the noise tone (one noise generator per
+voice: max error +0.3 dB, rms −27 dB) and a chord whose vibrato starts at two
+times (one vibrato per voice: −39.6 dB). The web and JUCE hosts pass them
+(`web:noise-*`, `web:vibrato-*`).
 
 `tests/web_parity.py` renders the same cases with the web engine (the WASM
-modules of faust-rs and `web/ceezy-engine.js`, in Node), plus 19 cases only a
+modules of faust-rs and `web/ceezy-engine.js`, in Node), plus 26 cases only a
 host that allocates the voices as Cmajor can play: ten notes on eight voices
 (stealing a sounding voice), two lines on four voices, released voices taken
 again, the same note held twice, a note-off for a note that waits for its
 voice, solo with and without portamento (legato, the held keys coming back,
 fast notes, two lines, vibrato), Tone Mix as solo, all notes off, all sound
-off in solo, the MIDI channel, the pitch wheel, velocity 0 as a note-off:
-**260 / 260 within −60 dB (median −124.7 dB, worst −63.5 dB; the 19
-allocation cases at −90.9 dB or better)**. `--engine juce` renders them with
+off in solo, the MIDI channel, the pitch wheel, velocity 0 as a note-off,
+the shared noise (a chord, staggered notes, stealing, releases that end in
+the middle of a block) and the shared vibrato (overlapping notes, a delay, a
+voice that waits for its note):
+**267 / 267 within −60 dB (median −124.7 dB, worst −63.5 dB; the 26
+cases of the hosts at −87.1 dB or better, the noise ones at −122 dB or
+better)**. `--engine juce` renders them with
 the plugin engine (`juce/Source/CeezyEngine.h` and the C++ of faust-rs,
-`generated/engine-render`): **260 / 260 within −60 dB (median −122.0 dB,
-worst −63.5 dB; the 19 allocation cases at −102.8 dB or better)**.
+`generated/engine-render`): **267 / 267 within −60 dB (median −122.1 dB,
+worst −63.5 dB; the 26 cases of the hosts at −87.9 dB or better)**.
 
 Events are given in milliseconds of MIDI ticks (500 ticks per quarter at
 0.5 s), so a tick is a millisecond; `cmaj render` drops a MIDI event that
@@ -152,8 +166,8 @@ such events by a tick
 **As a Faust program.** `make check-robust` runs five suites of
 [faustcheck](https://github.com/grame-cncm/faustcheck) 0.3 on the voice and
 the output stage (`faustcheck.json`): every control at its bounds, all
-together and one by one, at 44.1 and 192 kHz (568 renders); the controls
-jumping between their bounds during the render (284); a second `init()`
+together and one by one, at 44.1 and 192 kHz (596 renders); the controls
+jumping between their bounds during the render (298); a second `init()`
 equal to a fresh instance (6); two minutes at 192 kHz in single and double
 precision; the same sound at 44.1, 96 and 192 kHz. All pass. Two deviations
 of the sr suite are accepted in `tests/sr-baseline.json`, each with its
@@ -166,7 +180,7 @@ at the end of the release whose length depends on the rate.
 
 | Area | Cmajor | Port |
 | --- | --- | --- |
-| Vibrato and noise | one vibrato oscillator and one noise generator for the processor, shared by the voices | one per voice: the same for one voice, a different noise and vibrato phase for voices that start at different times (informative cases: noise chord rms −27 dB, vibrato overlap −39.6 dB) |
+| Vibrato and noise | one vibrato oscillator and one noise generator for the processor, shared by the voices | the same in the web and JUCE hosts, which hand them to the voices. In a generic Faust host, one per voice: the same for one voice, a different noise and vibrato phase for voices that start at different times (informative cases of `make parity`: noise chord rms −27 dB, vibrato overlap −39.6 dB) |
 | Mid-note changes | `retarget()` takes the panel into held notes every 32 frames | the envelopes read the panel at every frame |
 | Generic Faust hosts | the processor's own allocation | `mydsp_poly` (faustprobe, faust2* architectures): the first free voice, stealing lets the gate fall for half a block, 8 two-line voices instead of 4, no solo, Tone Mix or MIDI channel. The web and JUCE hosts of this project allocate as Cmajor does |
 | Tone Mix | the plugin (`CeezyPlugin.cpp`) runs a second engine with the second tone | the same in the web and JUCE hosts: a second engine, the tone's volume × √(level gain), the MIDI only while Tone Mix is on |

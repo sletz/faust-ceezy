@@ -13,7 +13,14 @@
 //   glides to it in solo with the portamento (a new `key`, gate held);
 // - begin(): `glides` says whether the note glides from the voice's previous
 //   one; the gate moves to another positive value, a new note for the voice
-//   even when its gate was held.
+//   even when its gate was held;
+// - vibrato() and noiseState: the processor's vibrato and random state, one
+//   for all the voices. The engine keeps them frame by frame and hands them
+//   to the voices: the vibrato to a voice that begins, and to every voice
+//   that plays when a key alone starts it again (`vibrato phase`, `vibrato
+//   wait`, `vibrato sync`), the random state before its next draw to a voice that
+//   draws in the block, with the number of voices that draw in turn
+//   (`noise seed hi/lo`, `noise stride`, `noise sync`).
 // No JUCE here: juce/tools/EngineRender.cpp renders with it alone.
 #pragma once
 
@@ -35,7 +42,7 @@ namespace ceezy
 {
 // The zones of a Faust DSP by label. The labels are the names of the Cmajor
 // endpoints (ParamInfo::name), plus the voice controls key, gate, damp,
-// glides and Pitch Wheel.
+// glides, Pitch Wheel, and those of the shared vibrato and noise.
 struct ZoneMap : public UI
 {
     std::map<std::string, FAUSTFLOAT*> zones;
@@ -86,6 +93,14 @@ public:
             v.damp = v.zones.find ("damp");
             v.glides = v.zones.find ("glides");
             v.wheel = v.zones.find ("Pitch Wheel");
+            v.saved = std::make_unique<CeezyVoice>();
+            v.lfoSync = v.zones.find ("vibrato sync");
+            v.lfoPhase = v.zones.find ("vibrato phase");
+            v.lfoWait = v.zones.find ("vibrato wait");
+            v.noiseSync = v.zones.find ("noise sync");
+            v.noiseHi = v.zones.find ("noise seed hi");
+            v.noiseLo = v.zones.find ("noise seed lo");
+            v.noiseStride = v.zones.find ("noise stride");
         }
         for (int i = 0; i < numParams; ++i)
         {
@@ -96,6 +111,8 @@ public:
             if (auto* z = effectZones.find (params[i].name))
                 zones[size_t (i)].push_back (z);
         }
+        vibratoDelay = paramIndex ("vibratoDelay");
+        vibratoRate = paramIndex ("vibratoRate");
         solo = paramIndex ("solo");
         toneMix = paramIndex ("toneMix");
         lineSelect = paramIndex ("lineSelect");
@@ -112,7 +129,8 @@ public:
             if (z.empty())
                 return false;
         for (const auto& v : voices)
-            if (! v.key || ! v.gate || ! v.damp || ! v.glides || ! v.wheel)
+            if (! v.key || ! v.gate || ! v.damp || ! v.glides || ! v.wheel || ! v.lfoSync || ! v.lfoPhase || ! v.lfoWait
+                || ! v.noiseSync || ! v.noiseHi || ! v.noiseLo || ! v.noiseStride)
                 return false;
         return true;
     }
@@ -132,6 +150,11 @@ public:
             set (i, values[size_t (i)]);
         heldNotes.clear();
         clock = 0;
+        rate = float (sampleRate);
+        lfoPhase[0] = 0.0f;
+        lfoWait[0] = 0;
+        frame = 0;
+        noiseState = 12345;
     }
 
     // Sets a parameter (an index of params[]) in every DSP that reads it.
@@ -201,6 +224,7 @@ public:
             v.dsp->instanceClear();
             v.active = v.held = v.waits = false;
             v.gateValue = v.seen = 0;
+            v.noiseCount = 0;
             *v.gate = 0;
             *v.damp = 0;
         }
@@ -216,6 +240,8 @@ public:
         if (! powered())
         {
             // main(): with the power off, no voice plays and no key is held
+            std::fill (lfoPhase.begin() + 1, lfoPhase.end(), lfoPhase[0]);
+            std::fill (lfoWait.begin() + 1, lfoWait.end(), lfoWait[0]);
             heldNotes.clear();
             for (auto& v : voices)
             {
@@ -230,36 +256,11 @@ public:
         }
         else
         {
-            for (auto& v : voices)
-            {
-                // An inactive voice is not rendered, as in Cmajor: its state does not move
-                if (! v.active && ! v.waits)
-                    continue;
-                int done = 0;
-                // A damped voice renders frame by frame until it can start its note
-                while (v.waits && done < frames)
-                {
-                    v.run (1);
-                    v.seen = v.gateValue;
-                    mix[done] += v.out[0][0];
-                    v.active = v.out[1][0] > 0;
-                    done += 1;
-                    if (v.out[2][0] > 0 || ! v.active)
-                        begin (v, v.nextNote, v.nextGlides);
-                }
-                if (done < frames)
-                {
-                    const int n = frames - done;
-                    v.run (n);
-                    v.seen = v.gateValue;
-                    for (int i = 0; i < n; ++i)
-                        mix[done + i] += v.out[0][size_t (i)];
-                    v.active = v.out[1][size_t (n - 1)] > 0;
-                }
-                if (v.active)
-                    stats.active += 1;
-            }
+            vibratoFrames (frames);
+            stats.active = renderFrom (0, frames, mix);
         }
+        lfoPhase[0] = lfoPhase[size_t (frames)];
+        lfoWait[0] = lfoWait[size_t (frames)];
         FAUSTFLOAT* ins[3] = { effectIn[0].data(), effectIn[1].data(), effectIn[2].data() };
         FAUSTFLOAT* outs[2] = { left, right };
         effect->compute (frames, ins, outs);
@@ -272,15 +273,57 @@ private:
     struct Voice
     {
         std::unique_ptr<CeezyVoice> dsp;
+        std::unique_ptr<CeezyVoice> saved; // its state before a block that may be rendered again
         ZoneMap zones;
         FAUSTFLOAT *key = nullptr, *gate = nullptr, *damp = nullptr, *glides = nullptr, *wheel = nullptr;
+        FAUSTFLOAT *lfoSync = nullptr, *lfoPhase = nullptr, *lfoWait = nullptr;
+        FAUSTFLOAT *noiseSync = nullptr, *noiseHi = nullptr, *noiseLo = nullptr, *noiseStride = nullptr;
         bool active = false, held = false, waits = false;
         int note = 0, nextNote = 0;
         bool nextGlides = false;
         uint64_t age = 0;
         float gateValue = 0; // the gate written to the voice
         float seen = 0;      // the gate the voice last rendered with
+        int noiseCount = 0;  // Voice.noiseCount: frames to its next draw
+        int noiseToggle = 0; // toggled to hand the voice a random state
+        int lfoToggle = 0;   // toggled to hand the voice the vibrato
+        std::array<FAUSTFLOAT, blockSize> sounds {}; // its `active` output, frame by frame
+        std::array<bool, blockSize> begins {};       // frames where it began a note
         std::array<std::array<FAUSTFLOAT, blockSize>, 3> out {};
+
+        // What rendering changes in the engine's record of a voice (renderFrom())
+        struct Fields
+        {
+            bool active, held, waits;
+            int note, nextNote;
+            bool nextGlides;
+            uint64_t age;
+            float gateValue, seen;
+            int noiseToggle, lfoToggle;
+        } savedFields {};
+
+        void save()
+        {
+            *saved = *dsp;
+            savedFields = { active, held, waits, note, nextNote, nextGlides, age, gateValue, seen, noiseToggle, lfoToggle };
+        }
+
+        void restore()
+        {
+            *dsp = *saved;
+            const auto& f = savedFields;
+            active = f.active;
+            held = f.held;
+            waits = f.waits;
+            note = f.note;
+            nextNote = f.nextNote;
+            nextGlides = f.nextGlides;
+            age = f.age;
+            gateValue = f.gateValue;
+            seen = f.seen;
+            noiseToggle = f.noiseToggle;
+            lfoToggle = f.lfoToggle;
+        }
 
         void run (int frames)
         {
@@ -295,9 +338,17 @@ private:
             nextGlides = false;
             age = 0;
             gateValue = seen = 0;
+            noiseCount = 0;
             *gate = 0;
             *damp = 0;
         }
+    };
+
+    struct Draws
+    {
+        int32_t state = 0;
+        std::vector<int> counts;
+        std::vector<int32_t> seeds;
     };
 
     std::array<Voice, numVoices> voices;
@@ -307,12 +358,196 @@ private:
     std::array<std::vector<FAUSTFLOAT*>, numParams> zones;
     std::array<float, numParams> values {};
     int solo = -1, toneMix = -1, lineSelect = -1, power = -1, portamentoOn = -1, midiChannel = -1;
+    int vibratoDelay = -1, vibratoRate = -1;
     std::vector<int> heldNotes;
     uint64_t clock = 0;
     float wheel = 0;
+    float rate = 48000.0f;
+    // The processor's vibrato (lfoPhase, lfoWait) before each frame of the block
+    std::array<float, blockSize + 1> lfoPhase {};
+    std::array<int, blockSize + 1> lfoWait {};
+    int frame = 0; // the frame of the block where a voice begins
+    int32_t noiseState = 12345;
+
+    // scaleOf(): 0 to 15 as they are, then sixteen steps to every doubling.
+    static float scaleOf (float panel)
+    {
+        const int steps = int (panel + 0.5f);
+        return float (steps < 16 ? steps : ((17 + (steps & 15)) << ((steps >> 4) - 1)) - 1);
+    }
+
+    // noiseState = (noiseState * 1103515245 + 12345) & 0x7fffffff, in 32 bits.
+    static int32_t nextNoise (int32_t x)
+    {
+        return int32_t ((uint32_t (x) * 1103515245u + 12345u) & 0x7fffffffu);
+    }
+
+    // vibrato(): the processor's vibrato before each frame of the block.
+    void vibratoFrames (int frames)
+    {
+        const float step = 0.05961f * scaleOf (get (vibratoRate) + 1.0f) / rate;
+        for (size_t i = 0; i < size_t (frames); ++i)
+        {
+            lfoPhase[i + 1] = lfoPhase[i];
+            lfoWait[i + 1] = lfoWait[i];
+            if (lfoWait[i] > 0)
+            {
+                lfoWait[i + 1] = lfoWait[i] - 1;
+                continue;
+            }
+            float q = lfoPhase[i] + step;
+            if (q >= 1.0f)
+                q -= 1.0f;
+            lfoPhase[i + 1] = q;
+        }
+    }
+
+    // The draws of the processor's random state in `frames` frames where
+    // `playing` all render: render() of each, in their order, every
+    // max(1, SR / 5000) frames of its own. The state after them, the count of
+    // every voice, and for each voice its first draw's state.
+    Draws noiseDraws (int frames, const std::vector<Voice*>& playing) const
+    {
+        const int every = std::max (1, int (rate / 5000.0f));
+        Draws d;
+        d.state = noiseState;
+        for (auto* v : playing)
+        {
+            d.counts.push_back (v->noiseCount);
+            d.seeds.push_back (-1);
+        }
+        for (int i = 0; i < frames; ++i)
+            for (size_t k = 0; k < playing.size(); ++k)
+            {
+                if (--d.counts[k] > 0)
+                    continue;
+                d.counts[k] = every;
+                if (d.seeds[k] < 0)
+                    d.seeds[k] = d.state;
+                d.state = nextNoise (d.state);
+            }
+        return d;
+    }
+
+    // Renders the voices that play over frames [start, end) of the block into
+    // mix, with the random state they draw in turn (noiseDraws()). A voice
+    // that falls silent stops drawing, and the others draw in another order
+    // from there: the frames are rendered again up to that one, which the
+    // noise does not move (the volume envelopes decide), and from it on as
+    // another block. Returns the number of voices that sound at the end.
+    int renderFrom (int start, int end, float* mix)
+    {
+        std::vector<Voice*> playing;
+        for (auto& v : voices)
+            if (v.active || v.waits)
+                playing.push_back (&v);
+        for (auto* v : playing)
+            v->save();
+        const auto savedClock = clock;
+        auto draws = noiseDraws (end - start, playing);
+        int active = renderVoices (start, end, mix, playing, draws);
+        // The first frame that a voice does not render: it fell silent on the one before
+        int stop = end;
+        for (auto* v : playing)
+            for (int i = start + 1; i < stop; ++i)
+                if (! (v->sounds[size_t (i - 1)] > 0 || v->begins[size_t (i)]))
+                {
+                    stop = i;
+                    break;
+                }
+        if (stop < end)
+        {
+            for (auto* v : playing)
+                v->restore();
+            clock = savedClock;
+            std::fill (mix + start, mix + end, 0.0f);
+            draws = noiseDraws (stop - start, playing);
+            renderVoices (start, stop, mix, playing, draws);
+        }
+        noiseState = draws.state;
+        for (size_t k = 0; k < playing.size(); ++k)
+            playing[k]->noiseCount = draws.counts[k];
+        if (stop < end)
+            active = renderFrom (stop, end, mix);
+        return active;
+    }
+
+    // Renders `playing` over frames [start, end) of the block, given their draws.
+    int renderVoices (int start, int end, float* mix, const std::vector<Voice*>& playing, const Draws& draws)
+    {
+        for (size_t k = 0; k < playing.size(); ++k)
+        {
+            auto& v = *playing[k];
+            *v.noiseStride = FAUSTFLOAT (playing.size());
+            if (draws.seeds[k] < 0)
+                continue;
+            v.noiseToggle ^= 1;
+            *v.noiseHi = FAUSTFLOAT (draws.seeds[k] >> 16);
+            *v.noiseLo = FAUSTFLOAT (draws.seeds[k] & 0xffff);
+            *v.noiseSync = FAUSTFLOAT (v.noiseToggle);
+        }
+        int active = 0;
+        for (auto* p : playing)
+        {
+            auto& v = *p;
+            int done = start;
+            std::fill (v.begins.begin() + start, v.begins.begin() + end, false);
+            // A damped voice renders frame by frame until it can start its note
+            while (v.waits && done < end)
+            {
+                v.run (1);
+                v.seen = v.gateValue;
+                mix[done] += v.out[0][0];
+                v.sounds[size_t (done)] = v.out[1][0];
+                v.active = v.out[1][0] > 0;
+                done += 1;
+                if (v.out[2][0] > 0 || ! v.active)
+                {
+                    frame = done;
+                    begin (v, v.nextNote, v.nextGlides);
+                    frame = 0;
+                    if (done < end)
+                        v.begins[size_t (done)] = true;
+                }
+            }
+            if (done < end)
+            {
+                const int n = end - done;
+                v.run (n);
+                v.seen = v.gateValue;
+                for (int i = 0; i < n; ++i)
+                {
+                    mix[done + i] += v.out[0][size_t (i)];
+                    v.sounds[size_t (done + i)] = v.out[1][size_t (i)];
+                }
+                v.active = v.out[1][size_t (n - 1)] > 0;
+            }
+            if (v.active)
+                active += 1;
+        }
+        return active;
+    }
+
+    // The processor's vibrato before the frame `frame` of the block, to a voice.
+    void syncVibrato (Voice& v)
+    {
+        v.lfoToggle ^= 1;
+        *v.lfoPhase = lfoPhase[size_t (frame)];
+        *v.lfoWait = FAUSTFLOAT (lfoWait[size_t (frame)]);
+        *v.lfoSync = FAUSTFLOAT (v.lfoToggle);
+    }
 
     void noteOn (int note)
     {
+        // The vibrato is one for every voice: it starts again with a key that is alone
+        if (std::none_of (voices.begin(), voices.end(), [] (const Voice& v) { return v.held || v.waits; }))
+        {
+            lfoPhase[0] = 0.0f;
+            lfoWait[0] = int (scaleOf (get (vibratoDelay)) * 0.0081912f * rate);
+            for (auto& v : voices)
+                if (v.active)
+                    syncVibrato (v);
+        }
         if (isMono())
         {
             if (int (heldNotes.size()) < maxHeld)
@@ -403,6 +638,7 @@ private:
         *v.key = FAUSTFLOAT (note);
         *v.glides = glides ? 1 : 0;
         *v.damp = 0;
+        syncVibrato (v);
         v.gateValue = v.seen == 1 ? 2 : 1;
         *v.gate = v.gateValue;
     }

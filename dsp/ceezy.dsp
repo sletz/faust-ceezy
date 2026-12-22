@@ -47,6 +47,26 @@ gate = button("gate");
 damp   = button("damp [hide:1]");
 glides = nentry("glides [hide:1]", 1, 0, 1, 1);
 
+// The vibrato and the noise of the Cmajor processor are one for all its
+// voices (vibrato(), noiseState). A host that keeps them as it does hands
+// each voice their state; a Faust polyphonic host leaves the defaults, and
+// each voice has its own (README, known differences).
+//   vibrato phase, vibrato wait: the processor's vibrato (lfoPhase, lfoWait)
+//   before the frame, taken when `vibrato sync` changes: by a voice that
+//   begins, and by every voice that sounds when a key alone starts the
+//   vibrato again. Without, the voice's own starts with its note.
+//   noise seed hi, lo: the random state (noiseState, 31 bits in two halves
+//   that a float control holds exactly) before the next draw of the voice;
+//   taken when `noise sync` changes. noise stride: the voices rendered, the
+//   draws of the processor from one draw of the voice to its next.
+lfoSync     = nentry("vibrato sync [hide:1]", 0, 0, 1, 1);
+lfoPhaseIn  = hslider("vibrato phase [hide:1]", 0, 0, 1, 1.0 / 16777216.0);
+lfoWaitIn   = nentry("vibrato wait [hide:1]", 0, 0, 16777216, 1);
+noiseSync   = nentry("noise sync [hide:1]", 0, 0, 1, 1);
+noiseSeedHi = nentry("noise seed hi [hide:1]", 0, 0, 32767, 1);
+noiseSeedLo = nentry("noise seed lo [hide:1]", 0, 0, 65535, 1);
+noiseStride = nentry("noise stride [hide:1]", 1, 1, 8, 1);
+
 // The MIDI pitch wheel, -1 to 1 (handle(): (value - 8192) / 8192): the range
 // maps the 14 bits of the wheel to exactly that.
 midiBend = hslider("Pitch Wheel [midi:pitchwheel] [hide:1]", 0, -1, 8191.0 / 8192.0, 1.0 / 8192.0);
@@ -251,14 +271,16 @@ with {
 };
 
 // vibrato(): the vibrato in semitones, once its delay has passed. Cmajor has
-// one for every voice, started again by a key that is alone; here each voice
-// has its own, started by its note.
+// one for every voice, started again by a key that is alone (noteOn()); the
+// voice takes its state from the host (vibrato sync) and moves with it from
+// there, or starts its own with its note.
 vibrato = loop ~ (_, _) : (!, !, _)
 with {
+    sync = lfoSync != lfoSync';
     loop(p, w) = p2, w2, out
     with {
-        p0 = if(onset, 0.0, p);
-        w0 = if(onset, int(scaleOf(vibratoDelay) * 0.0081912 * sr), w);
+        p0 = if(sync, lfoPhaseIn, if(onset, 0.0, p));
+        w0 = if(sync, int(lfoWaitIn), if(onset, int(scaleOf(vibratoDelay) * 0.0081912 * sr), w));
         waits = (w0 > 0) & (power > 0);
         pa = p0 + 0.05961 * scaleOf(vibratoRate + 1.0) / sr;
         pb = if(pa >= 1.0, pa - 1.0, pa);
@@ -299,16 +321,27 @@ with {
 
 // The noise of render(): a pitch jumping between the note and 32 semitones
 // above it, five thousand times a second. Cmajor's random state is one for
-// the processor; here each voice has its own, from the same seed.
+// the processor, drawn by every voice in turn. The voice keeps the state
+// before its next draw (from noiseState's seed, or from the host: noise
+// sync), and goes from one draw to its next by `noise stride` steps of the
+// generator at once: x -> (x * a^n + c (a^(n-1) + ... + 1)) mod 2^31.
 noiseOffset(run) = loop ~ (_, _, _) : (!, !, _)
 with {
+    stride = max(1, min(8, int(noiseStride)));
+    jumpA = ba.selectn(8, stride - 1, 1103515245, 1117952617, 8240309, 1845919505,
+                       1805731901, 1406949369, 456479493, 1339940641);
+    jumpC = ba.selectn(8, stride - 1, 12345, 1406932606, 654583775, 1449466924,
+                       229283573, 1109335178, 1051550459, 1293799192);
+    seed = int(noiseSeedHi) * 65536 + int(noiseSeedLo);
+    sync = noiseSync != noiseSync';
     loop(x, c, o) = x2, c2, o2
     with {
-        state = x + 12345;
+        state = if(sync, seed, x + 12345);
         c1 = c - 1;
         steps = run & (c1 <= 0);
         next = (state * 1103515245 + 12345) & 2147483647;
-        x2 = if(steps, next - 12345, x);
+        later = (state * jumpA + jumpC) & 2147483647;
+        x2 = if(steps, later, state) - 12345;
         c2 = if(run, if(c1 <= 0, max(1, int(ma.SR / 5000.0)), c1), c);
         o2 = if(steps, if((next & 65536) != 0, 32.0, 0.0), o);
     };
