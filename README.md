@@ -47,6 +47,7 @@ make juce-check    # the plugin engine (C++) vs the original patch, 260 cases
 make check-robust  # the port as a Faust program: extremes, jumps, reinit, long, sr (faustcheck)
 make web-serve     # http://127.0.0.1:8090/web/
 make juce JUCE_DIR=~/JUCE   # the plugin
+make bench         # CPU comparison with the original (docs/cpu-comparison.md)
 ```
 
 ## Port
@@ -193,6 +194,16 @@ changes recall tones 0–47), or the computer keyboard (`A W S E D F T G Y H U
 J K`, `Z`/`X` for the octave); Escape or Stop silences everything. The panel
 is kept in the browser's local storage.
 
+## CPU comparison
+
+See [`docs/cpu-comparison.md`](docs/cpu-comparison.md): the original patch
+and the port on the same workloads (eight one-line voices, four two-line
+voices, a bass line, idle), as ahead-of-time C++, JIT and WebAssembly, all
+rendering the same sound. With eight voices sounding, the Faust C++ costs
+1.55× the Cmajor C++ (390 against 252 ns a frame, 1.9 % of an Apple M5 core),
+1.2× with two-line voices; idle, it costs less (4 against 7 ns). The web
+version spends 10 % of a core with eight voices in Node.
+
 ## JUCE plugin
 
 ![The JUCE editor](docs/images/juce-editor.png)
@@ -240,7 +251,8 @@ faustcheck.json the cases of make check-robust
 web/            the web version
 juce/           the plugin: Source/, tools/ (engine render, offscreen check), arch/
 scripts/        parameter table, tones, JUCE data, WAV/MIDI helpers, web server, pages
-docs/images/    screenshots
+bench/          CPU comparison: bench.cpp, workload.h, gen_bench.py, run.py, wasm-bench.mjs
+docs/           cpu-comparison.md, images/ (screenshots)
 ```
 
 ## License

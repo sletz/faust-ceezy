@@ -8,7 +8,7 @@ PYTHON ?= python3
 NODE ?= node
 PORT ?= 8090
 
-.PHONY: help check parity params presets check-extremes check-jumps check-reinit check-long check-sr check-robust \
+.PHONY: help check parity params presets bench check-extremes check-jumps check-reinit check-long check-sr check-robust \
         web web-check web-serve pages cpp clean juce-export juce juce-run juce-check juce-snapshot
 
 help:
@@ -30,6 +30,7 @@ help:
 	  '  make web-serve    Serve the web version at http://127.0.0.1:$(PORT)/web/' \
 	  '  make pages        Rebuild web/dsp and commit web/ to the gh-pages branch (then git push origin gh-pages)' \
 	  '  make cpp          Export the voice and the output stage to generated/ (C++)' \
+	  '  make bench        CPU comparison: Cmajor and Faust, C++, JIT and WebAssembly (test-results/bench.json)' \
 	  '  make juce         Build the AU/VST3/standalone plugin (JUCE_DIR=~/JUCE, or CMake downloads JUCE)' \
 	  '  make juce-run     Build and open the standalone application' \
 	  '  make juce-check   The plugin engine (C++, juce/Source/CeezyEngine.h) vs the original patch, as web-check' \
@@ -98,8 +99,13 @@ cpp:
 	"$(FAUSTRS)" -lang cpp dsp/ceezy.dsp -o generated/ceezy.cpp
 	"$(FAUSTRS)" -lang cpp dsp/effect.dsp -o generated/effect.cpp
 
+# CPU comparison (docs/cpu-comparison.md): the original patch and the port,
+# ahead-of-time C++, JIT and WebAssembly, on the workloads of bench/workload.h.
+bench: web
+	CMAJ="$(CMAJ)" FAUST="$(FAUST)" FAUSTRS="$(FAUSTRS)" FAUSTPROBE="$(FAUSTPROBE)" NODE="$(NODE)" $(PYTHON) -I bench/run.py
+
 clean:
-	rm -rf generated test-results juce/build
+	rm -rf generated test-results juce/build bench/build bench/generated
 
 # The JUCE plugin: the voice and the output stage compiled to C++ classes by
 # faust-rs (-i: the dsp and UI classes inlined, so that the two compile side

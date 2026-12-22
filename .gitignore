@@ -4,3 +4,5 @@ generated/
 test-results/
 web/dsp/
 juce/build/
+bench/build/
+bench/generated/
