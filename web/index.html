@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1d2130">
+<title>Ceezy · Faust</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='8' fill='%232b3247'/%3E%3Cpath d='M6 26 L14 12 L14 26 L22 12 L22 26 L30 12 L30 26' stroke='%23e6c14a' stroke-width='3' fill='none' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <span class="title">CEEZY <small>Faust port of ceezy, a phase distortion synth after the Casio CZ-101 · WebAssembly</small></span>
+  <span id="status" class="status" role="status">Audio off — click the panel or “Enable audio”</span>
+  <button id="audio">Enable audio</button>
+  <button id="midi" title="Use the browser's MIDI inputs (no SysEx)">MIDI</button>
+  <button id="stop" title="All notes off (Escape)">Stop</button>
+</header>
+<main id="instrument" aria-label="Ceezy instrument"></main>
+<footer class="foot">
+  Computer keyboard: white keys <kbd>A S D F G H J K</kbd>, black keys <kbd>W E T Y U</kbd>, octave <kbd>Z</kbd> <kbd>X</kbd>.
+  Knobs and faders: drag, <kbd>Shift</kbd>-drag for fine steps, wheel, double-click for the default.
+  The DSP is <a href="https://github.com/grame-cncm/faust">Faust</a>, compiled to WebAssembly by faust-rs;
+  the original instrument is <a href="https://github.com/kunitoki/ceezy">ceezy</a> by kunitoki (ISC license).
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
