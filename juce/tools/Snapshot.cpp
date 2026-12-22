@@ -173,6 +173,24 @@ int main (int argc, char* argv[])
               << ", vibrato " << ceezy.value ("vibratoOn") << "\n";
     check (ceezy.value ("vibratoOn") == (ceezy.value ("vibratoDepth") > 0 ? 1.0f : 0.0f), "recall switches the vibrato on when the tone has one");
 
+    std::cout << "The 48 tones one after the other on one instance\n";
+    {
+        int silent = 0;
+        for (int i = 0; i < 48; ++i)
+        {
+            processor->setCurrentProgram (i);
+            silence (ceezy);
+            const auto played = render (*processor, notes ({ 60 }), 0.4);
+            render (*processor, events ({ juce::MidiMessage::noteOff (1, 60) }), 0.05);
+            if (! (played.peak > 1.0e-3f && played.finite))
+            {
+                ++silent;
+                std::cout << "  " << processor->getProgramName (i) << ": peak " << played.peak << "\n";
+            }
+        }
+        check (silent == 0, "every program sounds, recalled after the one before");
+    }
+
     std::cout << "Voices\n";
     processor->setCurrentProgram (1); // TRUMPET, one line
     silence (ceezy);
