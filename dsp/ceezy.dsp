@@ -60,7 +60,10 @@ midiBend = hslider("Pitch Wheel [midi:pitchwheel] [hide:1]", 0, -1, 8191.0 / 819
 sr = opaque(ma.SR);
 opaque(x) = x <: if(1 - 1', _, mem);
 
-onset   = (gate > 0) & (gate' <= 0);
+// A note begins when the gate rises, or when it moves to another positive
+// value: a host that hands a held voice a new note (Cmajor's startNote on a
+// voice still playing, as the web and JUCE engines do) writes 1 or 2 in turn.
+onset   = (gate > 0) & (gate != gate');
 dampEv  = (damp > 0) & (damp' <= 0);
 release = (gate <= 0) & (gate' > 0) & (damp <= 0);
 held    = gate > 0;
@@ -283,7 +286,9 @@ with {
     with {
         keyEv = (key != prev) & held & (gate' > 0);
         keeps = (portamentoOn > 0) & (glides > 0) & (played > 0);
-        g1 = if(onset, if(keeps, g + prev - key, 0.0), if(keyEv, g + prev - key, g));
+        // glide += float (v.note - note): the difference of the notes first
+        moved = g + float(int(prev) - int(key));
+        g1 = if(onset, if(keeps, moved, 0.0), if(keyEv, moved, g));
         st1 = if(onset | keyEv, abs(g1) / max(1.0, glideTime * sr), st);
         played1 = played | onset;
         g2 = if(run, if(g1 > 0.0, max(0.0, g1 - st1), if(g1 < 0.0, min(0.0, g1 + st1), g1)), g1);

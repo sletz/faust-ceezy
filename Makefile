@@ -9,7 +9,7 @@ NODE ?= node
 PORT ?= 8090
 
 .PHONY: help check parity params presets check-extremes check-jumps check-reinit check-long check-sr check-robust \
-        web web-check web-serve pages cpp clean juce-export juce juce-run juce-snapshot
+        web web-check web-serve pages cpp clean juce-export juce juce-run juce-check juce-snapshot
 
 help:
 	@printf '%s\n' \
@@ -32,7 +32,8 @@ help:
 	  '  make cpp          Export the voice and the output stage to generated/ (C++)' \
 	  '  make juce         Build the AU/VST3/standalone plugin (JUCE_DIR=~/JUCE, or CMake downloads JUCE)' \
 	  '  make juce-run     Build and open the standalone application' \
-	  '  make juce-snapshot  Play notes offscreen through the plugin and render its editor to test-results/juce' \
+	  '  make juce-check   The plugin engine (C++, juce/Source/CeezyEngine.h) vs the original patch, as web-check' \
+	  '  make juce-snapshot  Check the plugin offscreen and render its editor to test-results/juce' \
 	  '  make clean        Remove generated/, test-results/ and the build folders' \
 	  '' \
 	  'Variables: FAUST=$(FAUST) FAUSTRS=$(FAUSTRS) FAUSTPROBE=$(FAUSTPROBE) CMAJ=$(CMAJ) NODE=$(NODE) PORT=$(PORT)' \
@@ -67,7 +68,12 @@ check-extremes check-jumps check-reinit check-long check-sr:
 
 check-robust: check-extremes check-jumps check-reinit check-long check-sr
 
-web: web/dsp/voice.wasm web/dsp/effect.wasm
+web: web/dsp/voice.wasm web/dsp/effect.wasm web/dsp/tones.json
+
+# The page loads the tones of the memories from web/dsp, which `make pages` publishes.
+web/dsp/tones.json: presets/tones.json
+	mkdir -p web/dsp
+	cp presets/tones.json $@
 
 web/dsp/voice.wasm: dsp/ceezy.dsp
 	mkdir -p web/dsp
@@ -96,21 +102,27 @@ clean:
 	rm -rf generated test-results juce/build
 
 # The JUCE plugin: the voice and the output stage compiled to C++ classes by
-# faust-rs, hosted by juce/Source/CeezyEngine.h (the allocation of the web
-# engine, in C++) and a native editor.
+# faust-rs (-i: the dsp and UI classes inlined, so that the two compile side
+# by side), the parameters and tones as CeezyData.h; juce/Source/CeezyEngine.h
+# allocates the voices as web/ceezy-engine.js does. JUCE_DIR: a local JUCE 8
+# checkout, else CMake downloads JUCE 8.0.10.
 JUCE_DIR ?=
+FAUST_ARCH_DIR ?= $(shell "$(FAUST)" --archdir 2>/dev/null || echo /usr/local/share/faust)
+FAUST_INC_DIR ?= $(shell "$(FAUST)" --includedir 2>/dev/null || echo /usr/local/include)
 JUCE_BUILD = juce/build
-JUCE_APP = $(JUCE_BUILD)/Ceezy_artefacts/Release/Standalone/Ceezy.app
+JUCE_APP = $(JUCE_BUILD)/Ceezy_artefacts/Release/Standalone/Faust Ceezy.app
+JUCE_SNAPSHOT = $(JUCE_BUILD)/CeezySnapshot_artefacts/Release/CeezySnapshot
+FAUSTRS_CPP = "$(FAUSTRS)" -lang cpp -single -i --timeout 0 -A "$(FAUST_ARCH_DIR)" -I "$(FAUST_INC_DIR)" -a juce/arch/faust-class.cpp
 
 juce-export: generated/juce/CeezyVoice.h generated/juce/CeezyEffect.h generated/juce/CeezyData.h
 
 generated/juce/CeezyVoice.h: dsp/ceezy.dsp juce/arch/faust-class.cpp
 	mkdir -p generated/juce
-	"$(FAUSTRS)" -lang cpp -single -cn CeezyVoice -a juce/arch/faust-class.cpp dsp/ceezy.dsp -o $@
+	$(FAUSTRS_CPP) -cn CeezyVoice dsp/ceezy.dsp -o $@
 
 generated/juce/CeezyEffect.h: dsp/effect.dsp juce/arch/faust-class.cpp
 	mkdir -p generated/juce
-	"$(FAUSTRS)" -lang cpp -single -cn CeezyEffect -a juce/arch/faust-class.cpp dsp/effect.dsp -o $@
+	$(FAUSTRS_CPP) -cn CeezyEffect dsp/effect.dsp -o $@
 
 generated/juce/CeezyData.h: web/ceezy-params.json presets/tones.json scripts/gen_juce.py
 	mkdir -p generated/juce
@@ -118,12 +130,24 @@ generated/juce/CeezyData.h: web/ceezy-params.json presets/tones.json scripts/gen
 
 juce: juce-export
 	cmake -S juce -B $(JUCE_BUILD) -DCMAKE_BUILD_TYPE=Release $(if $(JUCE_DIR),-DJUCE_DIR="$(JUCE_DIR)")
-	cmake --build $(JUCE_BUILD) --config Release --parallel --target Ceezy_Standalone Ceezy_AU Ceezy_VST3
+	cmake --build $(JUCE_BUILD) --config Release --parallel --target Ceezy_All
 
 juce-run: juce
 	open "$(JUCE_APP)"
 
-juce-snapshot: juce-export
+# The plugin's engine without JUCE (juce/tools/EngineRender.cpp), against the
+# original patch: the cases of make web-check, rendered by the C++ engine.
+generated/engine-render: juce/tools/EngineRender.cpp juce/Source/CeezyEngine.h juce-export
+	$(CXX) -std=c++17 -O2 -Wno-unused-parameter -I generated/juce -I juce/Source $< -o $@
+
+juce-check: generated/engine-render
+	CMAJ="$(CMAJ)" $(PYTHON) -I tests/web_parity.py --engine juce --json test-results/juce-parity.json
+
+# Offscreen check of the plugin: programs, Tone Mix, state, the editor's two
+# pages as PNG, and the plugin against the engine alone (identical samples).
+juce-snapshot: juce-export generated/engine-render
 	cmake -S juce -B $(JUCE_BUILD) -DCMAKE_BUILD_TYPE=Release $(if $(JUCE_DIR),-DJUCE_DIR="$(JUCE_DIR)")
 	cmake --build $(JUCE_BUILD) --config Release --parallel --target CeezySnapshot
-	$(JUCE_BUILD)/CeezySnapshot_artefacts/Release/CeezySnapshot test-results/juce
+	"$(JUCE_SNAPSHOT)" test-results/juce
+	generated/engine-render --tones test-results/juce/engine > /dev/null
+	$(PYTHON) -I scripts/juce_compare.py test-results/juce/render test-results/juce/engine
