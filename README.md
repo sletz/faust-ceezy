@@ -211,7 +211,7 @@ C01–C16 the cartridge, which starts with initial tones), MIDI program changes
 on the panel's channel recall them, and the state keeps the parameters, the
 tone, the edited flag, the written memories and the Tone Mix settings. The
 editor mirrors the web page on one view, PERFORM and EDIT side by side, with
-a 49-key keyboard (computer keys as on the web page); WRITE asks for a slot
+a 49-key keyboard and the computer keys of the web page (`A W S E D F T G Y H U J K`, `Z`/`X` for the octave, Escape to silence); WRITE asks for a slot
 and a name. Without `JUCE_DIR`, CMake downloads JUCE 8.0.10. Pass
 `-DCEEZY_INSTALL_PLUGINS=ON` to copy the AU and VST3 to
 `~/Library/Audio/Plug-Ins` after each build.

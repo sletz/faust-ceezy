@@ -819,11 +819,14 @@ public:
         for (auto* c : std::initializer_list<juce::Component*> { &title, &subtitle, &status, &stop })
             addAndMakeVisible (c);
         keys.setAvailableRange (36, 84);
-        keys.setKeyPressBaseOctave (5);
+        // The computer keys are the editor's (keyStateChanged), as on the web page.
+        keys.clearKeyMappings();
         keys.setOctaveForMiddleC (4);
         keys.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, colours::heading.withAlpha (0.5f));
         keys.setColour (juce::MidiKeyboardComponent::whiteNoteColourId, colours::ivory);
-        keys.setWantsKeyboardFocus (true);
+        keys.setWantsKeyboardFocus (false);
+        setWantsKeyboardFocus (true);
+        held.fill (-1);
         addAndMakeVisible (keys);
 
         showEnvelope (2);
@@ -1053,7 +1056,81 @@ private:
         });
     }
 
-    void timerCallback() override { refresh(); }
+    void timerCallback() override
+    {
+        refresh();
+        // Keyboard focus once the editor is on screen, for the computer keys.
+        if (! focused && isShowing())
+        {
+            grabKeyboardFocus();
+            focused = true;
+        }
+    }
+
+    //==============================================================================
+    // The computer keyboard of the web page (app.js): A W S E D F T G Y H U J K
+    // play C4 to C5, Z and X move them an octave (two at most each way), Escape
+    // silences everything. A key keeps the note it started when the octave moves.
+    static constexpr const char* computerKeys = "awsedftgyhujk";
+    std::array<int, 13> held {};
+    int octaveShift = 0;
+    bool focused = false;
+
+    int channel() const { return juce::jlimit (1, 16, juce::roundToInt (proc.value ("midiChannel"))); }
+
+public:
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        if (key == juce::KeyPress::escapeKey)
+        {
+            proc.panic();
+            held.fill (-1);
+            return true;
+        }
+        const auto mods = key.getModifiers();
+        if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown())
+            return false;
+        const auto c = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+        if (c == 'z' || c == 'x')
+        {
+            octaveShift = juce::jlimit (-2, 2, octaveShift + (c == 'x' ? 1 : -1));
+            return true;
+        }
+        return c != 0 && juce::String (computerKeys).containsChar (c);
+    }
+
+    bool keyStateChanged (bool) override
+    {
+        bool used = false;
+        for (int i = 0; i < 13; ++i)
+        {
+            const bool down = juce::KeyPress (computerKeys[i]).isCurrentlyDown();
+            if (down && held[size_t (i)] < 0)
+            {
+                held[size_t (i)] = 60 + 12 * octaveShift + i;
+                proc.keyboard.noteOn (channel(), held[size_t (i)], 100.0f / 127.0f);
+                used = true;
+            }
+            else if (! down && held[size_t (i)] >= 0)
+            {
+                proc.keyboard.noteOff (channel(), held[size_t (i)], 0.0f);
+                held[size_t (i)] = -1;
+                used = true;
+            }
+        }
+        return used;
+    }
+
+    // Leaving the editor releases the keys it holds.
+    void focusLost (FocusChangeType) override
+    {
+        for (auto& n : held)
+            if (n >= 0)
+            {
+                proc.keyboard.noteOff (channel(), n, 0.0f);
+                n = -1;
+            }
+    }
 };
 } // namespace ceezy
 
