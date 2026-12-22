@@ -151,6 +151,15 @@ export class FaustWasmDsp {
   output(c) {
     return this.channelViews[this.inputs + c];
   }
+  /** Copies the DSP's state (its controls included) into `into` (json.size bytes). */
+  save(into) {
+    this.stateView ??= new Uint8Array(this.channelViews[0].buffer, 0, Number(this.json.size));
+    into.set(this.stateView);
+  }
+  /** Puts back a state that save() copied. */
+  restore(state) {
+    this.stateView.set(state);
+  }
   // Reuse preallocated tables and buffers; frames must not exceed blockSize.
   // The first argument of exported functions is the DSP pointer.
   compute(frames) {
