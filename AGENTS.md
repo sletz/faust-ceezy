@@ -14,7 +14,7 @@ validation and its known differences with the original.
 ## Commands
 
 ```bash
-make check        # compile dsp/ with faust-rs and faust, compare the 144 parameters with Cmajor, presets up to date
+make check        # compile dsp/ (faust-rs; faust without ondemand), ondemand vs no ondemand to the bit, the 144 parameters vs Cmajor, presets up to date
 make parity       # dsp/ (faustprobe, 8 voices + effect) vs cmaj render, 241 cases within -60 dB
 make web          # the WebAssembly modules with faust-rs (web/dsp, not tracked)
 make web-check    # the web engine in Node vs cmaj render, 260 cases
@@ -58,7 +58,13 @@ says when they are out of date.
    with its reason, written by hand; never add or loosen an entry to silence a
    failure you caused, and remove an entry a fix makes unnecessary.
 6. **The same voice everywhere.** The web version and the plugin compile
-   `dsp/` as it is. Voice allocation is the hosts' (`web/ceezy-engine.js`
+   `dsp/` as it is.
+   The voice needs faust-rs: line 2 runs under `ondemand`, which `faust`
+   (2.98) does not have. What line 2 reads through a delay (`onset`,
+   `release`, `dampEv`, `held`) enters its `ondemand` as an argument, never
+   from the definitions outside it, whose delays count every frame;
+   `scripts/portable_voice.py` writes the voice without `ondemand` for `faust`,
+   and `tests/line2_ondemand.sh` keeps both to the same samples. Voice allocation is the hosts' (`web/ceezy-engine.js`
    and `juce/Source/CeezyEngine.h`, the same code in JavaScript and C++: a
    change of one is made in the other), the panel's rules are
    `web/ceezy-panel.js` and `juce/Source/CeezyProcessor.cpp`.

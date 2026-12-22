@@ -15,7 +15,7 @@ help:
 	@printf '%s\n' \
 	  'Ceezy — Faust port of ceezy, a phase distortion synthesizer after the Casio CZ-101' \
 	  '' \
-	  '  make check        Compile dsp/ with faust-rs and faust, compare the parameters with the Cmajor patch' \
+	  '  make check        Compile dsp/ with faust-rs (and faust, the voice without ondemand), compare the parameters with the Cmajor patch' \
 	  '  make parity       Faust (faustprobe, 8 voices) vs the original patch (cmaj render), 241 cases' \
 	  '  make check-robust check-extremes, check-jumps, check-reinit, check-long and check-sr (faustcheck, faustcheck.json)' \
 	  '  make check-extremes  controls at their bounds, all and one by one, 44.1 and 192 kHz' \
@@ -44,7 +44,9 @@ help:
 check:
 	"$(FAUSTRS)" dsp/ceezy.dsp -o /dev/null
 	"$(FAUSTRS)" dsp/effect.dsp -o /dev/null
-	"$(FAUST)" dsp/ceezy.dsp -o /dev/null
+	$(PYTHON) -I scripts/portable_voice.py generated/ceezy-portable.dsp
+	"$(FAUST)" -I dsp generated/ceezy-portable.dsp -o /dev/null
+	sh tests/line2_ondemand.sh "$(FAUSTPROBE)"
 	"$(FAUST)" dsp/effect.dsp -o /dev/null
 	FAUSTPROBE="$(FAUSTPROBE)" $(PYTHON) -I scripts/ceezy_params.py
 	$(PYTHON) -I scripts/ceezy_presets.py --check
@@ -63,9 +65,10 @@ presets:
 FAUSTCHECK ?= $(PYTHON) -m faustcheck
 FAUSTCHECK_ARGS ?=
 
+# The controls are listed by faust-rs (--faust): the voice has `ondemand`.
 check-extremes check-jumps check-reinit check-long check-sr:
 	mkdir -p test-results
-	$(FAUSTCHECK) $(@:check-%=%) faustcheck.json --json test-results/$(@:check-%=%).json $(FAUSTCHECK_ARGS)
+	$(FAUSTCHECK) $(@:check-%=%) faustcheck.json --json test-results/$(@:check-%=%).json --faust "$(FAUSTRS)" $(FAUSTCHECK_ARGS)
 
 check-robust: check-extremes check-jumps check-reinit check-long check-sr
 

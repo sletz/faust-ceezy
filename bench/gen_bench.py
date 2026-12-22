@@ -3,8 +3,12 @@
 
 - Ceezy_cmajor.h          `cmaj generate --target=cpp` of the original patch
 - <tag>/CeezyVoice.h, <tag>/CeezyEffect.h   the voice and the output stage as C++
-                          classes, by `faust` (tag faust) and `faust-rs` (tag faustrs),
-                          with the architecture of the JUCE plugin (juce/arch)
+                          classes, with the architecture of the JUCE plugin (juce/arch):
+                          by `faust-rs` (tag faustrs, the voice of dsp/ceezy.dsp, line 2
+                          under `ondemand`), and the voice without `ondemand`
+                          (scripts/portable_voice.py, line 2 computed on every frame) by
+                          `faust` 2.98, which has no `ondemand` (tag faust), and by
+                          `faust-rs` (tag faustrs_always)
 - CeezyData.h             the parameter table and tones (scripts/gen_juce.py), which
                           juce/Source/CeezyEngine.h reads
 - tones.h                 the three tones of the workloads (bench/workload.h): all 144
@@ -38,9 +42,13 @@ def run(*command):
     subprocess.run(command, check=True, cwd=ROOT)
 
 
+PORTABLE_VOICE = OUT / "ceezy-portable.dsp"
+
+
 def faust_variants():
-    """(tag, compiler): the Faust compilers whose C++ the harness hosts."""
-    return [("faust", FAUST), ("faustrs", FAUSTRS)]
+    """(tag, compiler, voice): the Faust C++ builds the harness hosts."""
+    return [("faust", FAUST, str(PORTABLE_VOICE)), ("faustrs", FAUSTRS, "dsp/ceezy.dsp"),
+            ("faustrs_always", FAUSTRS, str(PORTABLE_VOICE))]
 
 
 def tone_settings(name):
@@ -67,10 +75,11 @@ def main():
         "reference/ceezy/patch/Ceezy.cmajorpatch")
     arch = subprocess.run([FAUST, "--archdir"], check=True, capture_output=True, text=True).stdout.strip()
     include = subprocess.run([FAUST, "--includedir"], check=True, capture_output=True, text=True).stdout.strip()
-    for tag, compiler in faust_variants():
+    run(sys.executable, "-I", "scripts/portable_voice.py", str(PORTABLE_VOICE))
+    for tag, compiler, voice in faust_variants():
         (OUT / tag).mkdir(exist_ok=True)
-        for cls, dsp in (("CeezyVoice", "dsp/ceezy.dsp"), ("CeezyEffect", "dsp/effect.dsp")):
-            run(compiler, "-lang", "cpp", "-single", "-i", "-A", arch, "-I", include,
+        for cls, dsp in (("CeezyVoice", voice), ("CeezyEffect", "dsp/effect.dsp")):
+            run(compiler, "-lang", "cpp", "-single", "-i", "-A", arch, "-I", include, "-I", "dsp",
                 "-a", "juce/arch/faust-class.cpp", "-cn", cls, dsp, "-o", str(OUT / tag / f"{cls}.h"))
     run(sys.executable, "-I", "scripts/gen_juce.py", str(OUT / "CeezyData.h"))
 

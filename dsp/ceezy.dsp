@@ -163,11 +163,13 @@ dampSpeed = 0.0012015 * chipSpeed(107);
 
 // A Stage of one envelope: (value, step, finished, damped), the last for the
 // damp() state the Cmajor stage keeps in its target and increment.
-//   onset: begin() (value 0, step 0); dampEv: damp(); release: release().
+//   on: begin() (value 0, step 0); dmp: damp(); rel: release(); hd: the key
+//   is held. The events come in as arguments: line 2 computes only on some
+//   frames (voice), where delays of its own would miss them.
 //   run: the frame renders this line (render() ticks it).
 // The target and the increment of the step are computed from the panel as it
 // is, which Cmajor's retarget() does for held keys every 32 frames.
-stage(k, ts, follow, run) = loop ~ (_, _, _, _) : (_, !, _, !)
+stage(k, ts, follow, run, on, hd, rel, dmp) = loop ~ (_, _, _, _) : (_, !, _, !)
 with {
     endS = stepEnd;
     stepEnd = ofTone(ts, endP(k));
@@ -184,10 +186,10 @@ with {
         // waited there, else from the last step.
         waited = (s == susS - 1) & (v == targetAt(s, d));
         relStep = if(waited, s + 1, max(0, endS - 1));
-        v1 = if(onset, 0.0, v);
-        s1 = if(onset, 0, if(dampEv & (k == 2), 7, if(release & (f == 0), relStep, s)));
-        f1 = if(onset, 0, f);
-        d1 = if(onset, 0, if(dampEv & (k == 2), 1, d));
+        v1 = if(on, 0.0, v);
+        s1 = if(on, 0, if(dmp & (k == 2), 7, if(rel & (f == 0), relStep, s)));
+        f1 = if(on, 0, f);
+        d1 = if(on, 0, if(dmp & (k == 2), 1, d));
 
         // tick()
         target = targetAt(s1, d1);
@@ -198,7 +200,7 @@ with {
         v2 = if(ticks, if(moving, v1 + if(distance > 0.0, inc, 0.0 - inc), target), v1);
         last = ends(s1) | (d1 > 0);
         f2 = if(ticks & (moving == 0) & last, 1, f1);
-        s2 = if(ticks & (moving == 0) & (last == 0) & ((held & (s1 == susS - 1)) == 0), s1 + 1, s1);
+        s2 = if(ticks & (moving == 0) & (last == 0) & ((hd & (s1 == susS - 1)) == 0), s1 + 1, s1);
     };
 };
 
@@ -315,22 +317,23 @@ with {
 //==============================================================================
 // One line of a voice (the loop of render() over the lines).
 //   L: 0 or 1; run: the voice renders this frame; pitch: note + glide + shift.
+//   on, hd, rel, dmp: onset, held, release, dampEv (stage).
 // Outputs: the sample, whether the line sounds, whether its volume is done.
 
 smoothing = 1.0 - exp(-1.0 / (0.002 * ma.SR));
 
-line(L, run, pitch, noiseOff) = phaseLoop ~ (_, _, _) : (!, !, !, _, _, _)
+line(L, run, pitch, noiseOff, on, hd, rel, dmp) = phaseLoop ~ (_, _, _) : (!, !, !, _, _, _)
 with {
     ts = if(L == 0, toneOf0, toneOf1);
     runL = run & ((L == 0) | twoLines);
     lineKey = float(key) + keyTranspose + octave * 12.0 + if(L == 1, detune, 0.0);
     part = followAt(lineKey);
-    ampFollow = ba.sAndH(onset, floor(part * ampFollowOf(ofTone(ts, ampFollowP)) / 256.0));
-    waveFollow = ba.sAndH(onset, floor(part * waveFollowOf(ofTone(ts, waveFollowP)) / 256.0));
+    ampFollow = ba.sAndH(on, floor(part * ampFollowOf(ofTone(ts, ampFollowP)) / 256.0));
+    waveFollow = ba.sAndH(on, floor(part * waveFollowOf(ofTone(ts, waveFollowP)) / 256.0));
 
-    pitchEnv = stage(0, ts, 0.0, runL) : (_, !);
-    waveEnv = stage(1, ts, waveFollow, runL) : (_, !);
-    ampEnv = stage(2, ts, ampFollow, runL);
+    pitchEnv = stage(0, ts, 0.0, runL, on, hd, rel, dmp) : (_, !);
+    waveEnv = stage(1, ts, waveFollow, runL, on, hd, rel, dmp) : (_, !);
+    ampEnv = stage(2, ts, ampFollow, runL, on, hd, rel, dmp);
     ampV = ampEnv : (_, !);
     ampF = ampEnv : (!, _);
 
@@ -346,8 +349,8 @@ with {
 
     phaseLoop(g, p, a) = g2, p2, a2, sample, sounding, ampF
     with {
-        p0 = if(onset, 0.0, p);
-        a0 = if(onset, 0, a);
+        p0 = if(on, 0.0, p);
+        a0 = if(on, 0, a);
         skip = (runL == 0) | ((ampF > 0) & (g < 0.0001));
         g2 = if(skip, g, g + (volume - g) * smoothing);
         wave = if((a0 > 0) & (second > 0), second, first);
@@ -372,16 +375,25 @@ with {
         run = (power > 0) & (live > 0);
         pitch = float(key) + glide(run) + shift;
         noiseOff = noiseOffset(run);
-        l0 = line(0, run, pitch, noiseOff);
-        l1 = line(1, run, pitch, noiseOff);
+        l0 = line(0, run, pitch, noiseOff, onset, held, release, dampEv);
+        // Line 2 is computed on the frames of a tone with two lines only
+        // (render(): `if (line == 1 && ! twoLines) break;`), and on those of
+        // the events that begin(), stop() and start() apply to both lines;
+        // its state stays as it is on the others. Between them, its outputs
+        // are the last ones: what reads them reads them with twoLines.
+        // (`ondemand` is a primitive of faust-rs; scripts/portable_voice.py
+        // writes the voice without it, line 2 computed on every frame, for a
+        // Faust compiler that does not have it.)
+        l1 = (twoLines | onset | release | dampEv, run, pitch, noiseOff, onset, held, release, dampEv)
+           : ondemand(line(1));
         s0 = l0 : (_, !, !);
         s1 = l1 : (_, !, !);
-        sounding = (l0 : (!, _, !)) | (l1 : (!, _, !));
+        sounding = (l0 : (!, _, !)) | (twoLines & (l1 : (!, _, !)));
         done = (l0 : (!, !, _)) & ((twoLines == 0) | (l1 : (!, !, _)));
         active = if(power > 0, if(run, sounding, live), 0);
         // MIDI Channel, Solo and Tone Mix are for the hosts: attached so
         // that they are controls of the voice, which the hosts read.
-        out = s0 + if((ring > 0) & twoLines, s0 * s1 * 2.0, s1)
+        out = s0 + if(twoLines, if(ring > 0, s0 * s1 * 2.0, s1), 0.0)
             : attach(_, midiChannel) : attach(_, solo) : attach(_, toneMix);
         damped = active & done;
     };

@@ -71,7 +71,7 @@ def workloads(frames):
 
 
 def cpp_tags():
-    return ["cmajor"] + [tag for tag, _ in faust_variants()]
+    return ["cmajor"] + [tag for tag, _, _ in faust_variants()]
 
 
 def build_cpp():
@@ -80,7 +80,7 @@ def build_cpp():
     common = ["clang++", "-std=c++17", "-O3", "-I", str(BENCH)]
     subprocess.run(common + ["-DENGINE_CMAJOR", str(BENCH / "bench.cpp"), "-o", str(BENCH / "build" / "bench-cmajor")],
                    check=True)
-    for tag, _ in faust_variants():
+    for tag, _, _ in faust_variants():
         subprocess.run(common + ["-Wno-unused-parameter", "-DFAUSTFLOAT=float", "-DENGINE_FAUST", f"-DFAUST_TAG={tag}",
                                  "-I", str(BENCH / "generated" / tag), "-I", str(BENCH / "generated"),
                                  "-I", str(ROOT / "juce" / "Source"), str(BENCH / "bench.cpp"),

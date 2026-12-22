@@ -32,7 +32,8 @@ The original is in `reference/ceezy/`, at the commit of
 
 ## Requirements
 
-`faust` (for `make check`), `faust-rs` (WebAssembly and C++), `faustprobe`,
+`faust-rs` (the voice uses its `ondemand`; WebAssembly and C++), `faustprobe`,
+`faust` (for `make check`, which compiles the voice without `ondemand`),
 `cmaj` (for the parity tests), Python 3 (standard library only;
 [faustcheck](https://github.com/grame-cncm/faustcheck) 0.3 or later and numpy
 for `make check-robust`: `python3 -m pip install faustcheck`), Node.js (web
@@ -40,7 +41,7 @@ tests), CMake and a C++17 compiler (JUCE plugin).
 
 ```sh
 make help          # the list of targets
-make check         # compile dsp/ with faust-rs and faust, compare the parameters with Cmajor
+make check         # compile dsp/ (faust-rs; faust without ondemand), compare the parameters with Cmajor
 make parity        # the Faust voice vs the original patch, 241 cases
 make web-check     # the web engine vs the original patch, 260 cases
 make juce-check    # the plugin engine (C++) vs the original patch, 260 cases
@@ -70,6 +71,15 @@ comment of each Faust definition names the Cmajor function it follows:
   transpose, octave, the pitch bend and the MIDI pitch wheel.
 - **Voice** — the gain smoothed over 2 ms, a line skipped once its DCA is done
   and its gain under 1e-4 (`render()`), the voice active while it sounds.
+  Line 2 is computed only on the frames of a tone with two lines and on those
+  of the note events (`ondemand`, a primitive of faust-rs), as `render()`
+  skips it: a voice of one line costs about two thirds of what it did
+  ([docs/cpu-comparison.md](docs/cpu-comparison.md)).
+  `scripts/portable_voice.py` writes the voice without `ondemand`, line 2
+  computed on every frame, for a Faust compiler that does not have it
+  (faust 2.98); `tests/line2_ondemand.sh` (`make check`) checks that both
+  render the same samples, to the bit, while Line Select changes before,
+  during and after notes.
 - **Output** — `effect.dsp`: the DC blocker of `main()` (pole 0.995) and
   `volume² · 0.16`, the volume ramped over 256 frames.
 
