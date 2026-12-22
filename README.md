@@ -23,6 +23,8 @@ panel. This repository ports that engine to Faust, with:
   `cmaj render`, of the Faust voice, of the web engine and of the plugin
   engine.
 
+**Play it in the browser:** <https://sletz.github.io/faust-ceezy/web/>
+
 ![The web version](docs/images/web-interface.png)
 
 The original is in `reference/ceezy/`, at the commit of
@@ -173,8 +175,10 @@ tones, recall, write, compare, `makeAdsr()`, the 16×2 display, Tone Mix),
 `ceezy-processor.js` (the AudioWorklet: the engine and the Tone Mix engine),
 `ceezy-engine.js` and `faust-wasm-dsp.js`, `ceezy-params.json`, and
 `dsp/` (the compiled modules and the tones, not tracked on `main`). Any static
-server can serve it; `make pages` publishes it on the `gh-pages` branch, by
-hand.
+server can serve it. The published build,
+<https://sletz.github.io/faust-ceezy/web/>, is served by GitHub Pages from the
+`gh-pages` branch, which holds only `web/` with its compiled modules; it is
+updated by hand with `make pages` and `git push origin gh-pages`.
 
 The panel is a flat version of ceezy's PERFORM view: power, volume, a pitch
 bend that springs back; the display, the PRESET, INTERNAL and CARTRIDGE
