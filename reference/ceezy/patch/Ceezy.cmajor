@@ -1,0 +1,949 @@
+/*
+  ==============================================================================
+
+   This file is part of the YUP library.
+   Copyright (c) 2026 - kunitoki@gmail.com
+
+   YUP is an open source library subject to open-source licensing.
+
+   The code included in this file is provided under the terms of the ISC license
+   http://www.isc.org/downloads/software-support-policy/isc-license. Permission
+   to use, copy, modify, and/or distribute this software for any purpose with or
+   without fee is hereby granted provided that the above copyright notice and
+   this permission notice appear in all copies.
+
+   YUP IS PROVIDED "AS IS" WITHOUT ANY WARRANTY, AND ALL WARRANTIES, WHETHER
+   EXPRESSED OR IMPLIED, INCLUDING MERCHANTABILITY AND FITNESS FOR PURPOSE, ARE
+   DISCLAIMED.
+
+  ==============================================================================
+*/
+
+/// A phase distortion synth after the Casio CZ-101: a cosine read with a bent phase.
+///
+/// A tone has two lines, each a DCO (the wave form), a DCW (how far the phase is bent, from
+/// a sine at 0 to the wave form at 99) and a DCA (the volume), with an envelope of up to
+/// eight steps for each. Line Select plays line 1, line 2, or one of them with a detuned
+/// line beside it, which can be ring or noise modulated. There are eight lines to play
+/// with: eight notes of one line or four of two.
+///
+/// Every annotated input is a parameter of the plugin, named as the panel of the
+/// instrument names it, with the values the panel shows. Two of each line are not of the
+/// instrument: its level, and the multiple of the frequency of the note it plays at. The
+/// formulas are written for this patch from the published behavior of the instrument and
+/// of its sound chip, and agree with what the program of the instrument does with them:
+/// none of its data is used.
+processor Ceezy  [[ main ]]
+{
+    input event std::midi::Message midiIn;
+    output stream float<2> out;
+
+    input value float volume                 [[ name: "Volume", min: 0, max: 1, init: 0.8, group: "Panel", rampFrames: 256 ]];
+    input value bool power                   [[ name: "Power", boolean, init: true, group: "Panel", automatable: false ]];
+    input value float masterTune             [[ name: "Master Tune", min: -100, max: 100, step: 1, init: 0, unit: "cents", group: "Panel" ]];
+    input value float midiChannel            [[ name: "MIDI Channel", min: 1, max: 16, step: 1, init: 1, group: "Panel", automatable: false ]];
+    input value float pitchBend              [[ name: "Pitch Bend", min: 0, max: 1, init: 0.5, group: "Effect" ]];
+    input value float bendRange              [[ name: "Bend Range", min: 0, max: 12, step: 1, init: 2, group: "Effect" ]];
+    input value bool vibratoOn               [[ name: "Vibrato On", boolean, init: false, group: "Effect" ]];
+    input value bool portamentoOn            [[ name: "Portamento On", boolean, init: false, group: "Effect" ]];
+    input value float portamentoTime         [[ name: "Portamento Time", min: 0, max: 99, step: 1, init: 50, group: "Effect" ]];
+    input value bool solo                    [[ name: "Solo", boolean, init: false, group: "Effect" ]];
+    input value bool toneMix                 [[ name: "Tone Mix", boolean, init: false, group: "Effect", automatable: false ]];
+    input value float keyTranspose           [[ name: "Key Transpose", min: -5, max: 6, step: 1, init: 0, unit: "st", group: "Effect" ]];
+
+    input value float lineSelect             [[ name: "Line Select", text: "1|2|1+2'|1+1'", init: 0, group: "Tone" ]];
+    input value float octave                 [[ name: "Octave", min: -1, max: 1, step: 1, init: 0, group: "Tone" ]];
+    input value bool ring                    [[ name: "Ring Modulation", boolean, init: false, group: "Tone" ]];
+    input value bool noise                   [[ name: "Noise Modulation", boolean, init: false, group: "Tone" ]];
+    input value float detunePolarity         [[ name: "Detune Polarity", text: "+|-", init: 0, group: "Detune" ]];
+    input value float detuneOctave           [[ name: "Detune Octave", min: 0, max: 3, step: 1, init: 0, group: "Detune" ]];
+    input value float detuneNote             [[ name: "Detune Note", min: 0, max: 11, step: 1, init: 0, group: "Detune" ]];
+    input value float detuneFine             [[ name: "Detune Fine", min: 0, max: 60, step: 1, init: 0, group: "Detune" ]];
+    input value float vibratoWave            [[ name: "Vibrato Wave", text: "Triangle|Saw Up|Saw Down|Square", init: 0, group: "Vibrato" ]];
+    input value float vibratoDelay           [[ name: "Vibrato Delay", min: 0, max: 99, step: 1, init: 0, group: "Vibrato" ]];
+    input value float vibratoRate            [[ name: "Vibrato Rate", min: 0, max: 99, step: 1, init: 0, group: "Vibrato" ]];
+    input value float vibratoDepth           [[ name: "Vibrato Depth", min: 0, max: 99, step: 1, init: 0, group: "Vibrato" ]];
+
+    input event float dco1WaveFirst          [[ name: "DCO 1 Wave First", text: "Sawtooth|Square|Pulse|Double Sine|Saw Pulse|Resonance I|Resonance II|Resonance III", init: 0, group: "DCO 1" ]];
+    input event float dco1WaveSecond         [[ name: "DCO 1 Wave Second", text: "Off|Sawtooth|Square|Pulse|Double Sine|Saw Pulse|Resonance I|Resonance II|Resonance III", init: 0, group: "DCO 1" ]];
+    input event float dcw1KeyFollow          [[ name: "DCW 1 Key Follow", min: 0, max: 9, step: 1, init: 0, group: "DCW 1" ]];
+    input event float dca1KeyFollow          [[ name: "DCA 1 Key Follow", min: 0, max: 9, step: 1, init: 0, group: "DCA 1" ]];
+    input event float line1Level             [[ name: "Line 1 Level", min: 0, max: 99, step: 1, init: 99, group: "DCA 1" ]];
+    input event float line1Multiple          [[ name: "Line 1 Multiple", text: "0.5|1|2|3|4|5|6|7|8", init: 1, group: "DCO 1" ]];
+    input event float dco1Rate1              [[ name: "DCO 1 Rate 1", min: 0, max: 99, step: 1, init: 50, group: "DCO 1 Envelope" ]];
+    input event float dco1Rate2              [[ name: "DCO 1 Rate 2", min: 0, max: 99, step: 1, init: 50, group: "DCO 1 Envelope" ]];
+    input event float dco1Rate3              [[ name: "DCO 1 Rate 3", min: 0, max: 99, step: 1, init: 50, group: "DCO 1 Envelope" ]];
+    input event float dco1Rate4              [[ name: "DCO 1 Rate 4", min: 0, max: 99, step: 1, init: 50, group: "DCO 1 Envelope" ]];
+    input event float dco1Rate5              [[ name: "DCO 1 Rate 5", min: 0, max: 99, step: 1, init: 50, group: "DCO 1 Envelope" ]];
+    input event float dco1Rate6              [[ name: "DCO 1 Rate 6", min: 0, max: 99, step: 1, init: 50, group: "DCO 1 Envelope" ]];
+    input event float dco1Rate7              [[ name: "DCO 1 Rate 7", min: 0, max: 99, step: 1, init: 50, group: "DCO 1 Envelope" ]];
+    input event float dco1Rate8              [[ name: "DCO 1 Rate 8", min: 0, max: 99, step: 1, init: 50, group: "DCO 1 Envelope" ]];
+    input event float dco1Level1             [[ name: "DCO 1 Level 1", min: 0, max: 99, step: 1, init: 0, group: "DCO 1 Envelope" ]];
+    input event float dco1Level2             [[ name: "DCO 1 Level 2", min: 0, max: 99, step: 1, init: 0, group: "DCO 1 Envelope" ]];
+    input event float dco1Level3             [[ name: "DCO 1 Level 3", min: 0, max: 99, step: 1, init: 0, group: "DCO 1 Envelope" ]];
+    input event float dco1Level4             [[ name: "DCO 1 Level 4", min: 0, max: 99, step: 1, init: 0, group: "DCO 1 Envelope" ]];
+    input event float dco1Level5             [[ name: "DCO 1 Level 5", min: 0, max: 99, step: 1, init: 0, group: "DCO 1 Envelope" ]];
+    input event float dco1Level6             [[ name: "DCO 1 Level 6", min: 0, max: 99, step: 1, init: 0, group: "DCO 1 Envelope" ]];
+    input event float dco1Level7             [[ name: "DCO 1 Level 7", min: 0, max: 99, step: 1, init: 0, group: "DCO 1 Envelope" ]];
+    input event float dco1Level8             [[ name: "DCO 1 Level 8", min: 0, max: 99, step: 1, init: 0, group: "DCO 1 Envelope" ]];
+    input event float dco1Sustain            [[ name: "DCO 1 Sustain Step", min: 0, max: 8, step: 1, init: 1, group: "DCO 1 Envelope" ]];
+    input event float dco1End                [[ name: "DCO 1 End Step", min: 1, max: 8, step: 1, init: 8, group: "DCO 1 Envelope" ]];
+    input event float dcw1Rate1              [[ name: "DCW 1 Rate 1", min: 0, max: 99, step: 1, init: 99, group: "DCW 1 Envelope" ]];
+    input event float dcw1Rate2              [[ name: "DCW 1 Rate 2", min: 0, max: 99, step: 1, init: 50, group: "DCW 1 Envelope" ]];
+    input event float dcw1Rate3              [[ name: "DCW 1 Rate 3", min: 0, max: 99, step: 1, init: 50, group: "DCW 1 Envelope" ]];
+    input event float dcw1Rate4              [[ name: "DCW 1 Rate 4", min: 0, max: 99, step: 1, init: 50, group: "DCW 1 Envelope" ]];
+    input event float dcw1Rate5              [[ name: "DCW 1 Rate 5", min: 0, max: 99, step: 1, init: 50, group: "DCW 1 Envelope" ]];
+    input event float dcw1Rate6              [[ name: "DCW 1 Rate 6", min: 0, max: 99, step: 1, init: 50, group: "DCW 1 Envelope" ]];
+    input event float dcw1Rate7              [[ name: "DCW 1 Rate 7", min: 0, max: 99, step: 1, init: 50, group: "DCW 1 Envelope" ]];
+    input event float dcw1Rate8              [[ name: "DCW 1 Rate 8", min: 0, max: 99, step: 1, init: 50, group: "DCW 1 Envelope" ]];
+    input event float dcw1Level1             [[ name: "DCW 1 Level 1", min: 0, max: 99, step: 1, init: 99, group: "DCW 1 Envelope" ]];
+    input event float dcw1Level2             [[ name: "DCW 1 Level 2", min: 0, max: 99, step: 1, init: 0, group: "DCW 1 Envelope" ]];
+    input event float dcw1Level3             [[ name: "DCW 1 Level 3", min: 0, max: 99, step: 1, init: 0, group: "DCW 1 Envelope" ]];
+    input event float dcw1Level4             [[ name: "DCW 1 Level 4", min: 0, max: 99, step: 1, init: 0, group: "DCW 1 Envelope" ]];
+    input event float dcw1Level5             [[ name: "DCW 1 Level 5", min: 0, max: 99, step: 1, init: 0, group: "DCW 1 Envelope" ]];
+    input event float dcw1Level6             [[ name: "DCW 1 Level 6", min: 0, max: 99, step: 1, init: 0, group: "DCW 1 Envelope" ]];
+    input event float dcw1Level7             [[ name: "DCW 1 Level 7", min: 0, max: 99, step: 1, init: 0, group: "DCW 1 Envelope" ]];
+    input event float dcw1Level8             [[ name: "DCW 1 Level 8", min: 0, max: 99, step: 1, init: 0, group: "DCW 1 Envelope" ]];
+    input event float dcw1Sustain            [[ name: "DCW 1 Sustain Step", min: 0, max: 8, step: 1, init: 1, group: "DCW 1 Envelope" ]];
+    input event float dcw1End                [[ name: "DCW 1 End Step", min: 1, max: 8, step: 1, init: 8, group: "DCW 1 Envelope" ]];
+    input event float dca1Rate1              [[ name: "DCA 1 Rate 1", min: 0, max: 99, step: 1, init: 99, group: "DCA 1 Envelope" ]];
+    input event float dca1Rate2              [[ name: "DCA 1 Rate 2", min: 0, max: 99, step: 1, init: 50, group: "DCA 1 Envelope" ]];
+    input event float dca1Rate3              [[ name: "DCA 1 Rate 3", min: 0, max: 99, step: 1, init: 50, group: "DCA 1 Envelope" ]];
+    input event float dca1Rate4              [[ name: "DCA 1 Rate 4", min: 0, max: 99, step: 1, init: 50, group: "DCA 1 Envelope" ]];
+    input event float dca1Rate5              [[ name: "DCA 1 Rate 5", min: 0, max: 99, step: 1, init: 50, group: "DCA 1 Envelope" ]];
+    input event float dca1Rate6              [[ name: "DCA 1 Rate 6", min: 0, max: 99, step: 1, init: 50, group: "DCA 1 Envelope" ]];
+    input event float dca1Rate7              [[ name: "DCA 1 Rate 7", min: 0, max: 99, step: 1, init: 50, group: "DCA 1 Envelope" ]];
+    input event float dca1Rate8              [[ name: "DCA 1 Rate 8", min: 0, max: 99, step: 1, init: 50, group: "DCA 1 Envelope" ]];
+    input event float dca1Level1             [[ name: "DCA 1 Level 1", min: 0, max: 99, step: 1, init: 99, group: "DCA 1 Envelope" ]];
+    input event float dca1Level2             [[ name: "DCA 1 Level 2", min: 0, max: 99, step: 1, init: 0, group: "DCA 1 Envelope" ]];
+    input event float dca1Level3             [[ name: "DCA 1 Level 3", min: 0, max: 99, step: 1, init: 0, group: "DCA 1 Envelope" ]];
+    input event float dca1Level4             [[ name: "DCA 1 Level 4", min: 0, max: 99, step: 1, init: 0, group: "DCA 1 Envelope" ]];
+    input event float dca1Level5             [[ name: "DCA 1 Level 5", min: 0, max: 99, step: 1, init: 0, group: "DCA 1 Envelope" ]];
+    input event float dca1Level6             [[ name: "DCA 1 Level 6", min: 0, max: 99, step: 1, init: 0, group: "DCA 1 Envelope" ]];
+    input event float dca1Level7             [[ name: "DCA 1 Level 7", min: 0, max: 99, step: 1, init: 0, group: "DCA 1 Envelope" ]];
+    input event float dca1Level8             [[ name: "DCA 1 Level 8", min: 0, max: 99, step: 1, init: 0, group: "DCA 1 Envelope" ]];
+    input event float dca1Sustain            [[ name: "DCA 1 Sustain Step", min: 0, max: 8, step: 1, init: 1, group: "DCA 1 Envelope" ]];
+    input event float dca1End                [[ name: "DCA 1 End Step", min: 1, max: 8, step: 1, init: 8, group: "DCA 1 Envelope" ]];
+
+    input event float dco2WaveFirst          [[ name: "DCO 2 Wave First", text: "Sawtooth|Square|Pulse|Double Sine|Saw Pulse|Resonance I|Resonance II|Resonance III", init: 0, group: "DCO 2" ]];
+    input event float dco2WaveSecond         [[ name: "DCO 2 Wave Second", text: "Off|Sawtooth|Square|Pulse|Double Sine|Saw Pulse|Resonance I|Resonance II|Resonance III", init: 0, group: "DCO 2" ]];
+    input event float dcw2KeyFollow          [[ name: "DCW 2 Key Follow", min: 0, max: 9, step: 1, init: 0, group: "DCW 2" ]];
+    input event float dca2KeyFollow          [[ name: "DCA 2 Key Follow", min: 0, max: 9, step: 1, init: 0, group: "DCA 2" ]];
+    input event float line2Level             [[ name: "Line 2 Level", min: 0, max: 99, step: 1, init: 99, group: "DCA 2" ]];
+    input event float line2Multiple          [[ name: "Line 2 Multiple", text: "0.5|1|2|3|4|5|6|7|8", init: 1, group: "DCO 2" ]];
+    input event float dco2Rate1              [[ name: "DCO 2 Rate 1", min: 0, max: 99, step: 1, init: 50, group: "DCO 2 Envelope" ]];
+    input event float dco2Rate2              [[ name: "DCO 2 Rate 2", min: 0, max: 99, step: 1, init: 50, group: "DCO 2 Envelope" ]];
+    input event float dco2Rate3              [[ name: "DCO 2 Rate 3", min: 0, max: 99, step: 1, init: 50, group: "DCO 2 Envelope" ]];
+    input event float dco2Rate4              [[ name: "DCO 2 Rate 4", min: 0, max: 99, step: 1, init: 50, group: "DCO 2 Envelope" ]];
+    input event float dco2Rate5              [[ name: "DCO 2 Rate 5", min: 0, max: 99, step: 1, init: 50, group: "DCO 2 Envelope" ]];
+    input event float dco2Rate6              [[ name: "DCO 2 Rate 6", min: 0, max: 99, step: 1, init: 50, group: "DCO 2 Envelope" ]];
+    input event float dco2Rate7              [[ name: "DCO 2 Rate 7", min: 0, max: 99, step: 1, init: 50, group: "DCO 2 Envelope" ]];
+    input event float dco2Rate8              [[ name: "DCO 2 Rate 8", min: 0, max: 99, step: 1, init: 50, group: "DCO 2 Envelope" ]];
+    input event float dco2Level1             [[ name: "DCO 2 Level 1", min: 0, max: 99, step: 1, init: 0, group: "DCO 2 Envelope" ]];
+    input event float dco2Level2             [[ name: "DCO 2 Level 2", min: 0, max: 99, step: 1, init: 0, group: "DCO 2 Envelope" ]];
+    input event float dco2Level3             [[ name: "DCO 2 Level 3", min: 0, max: 99, step: 1, init: 0, group: "DCO 2 Envelope" ]];
+    input event float dco2Level4             [[ name: "DCO 2 Level 4", min: 0, max: 99, step: 1, init: 0, group: "DCO 2 Envelope" ]];
+    input event float dco2Level5             [[ name: "DCO 2 Level 5", min: 0, max: 99, step: 1, init: 0, group: "DCO 2 Envelope" ]];
+    input event float dco2Level6             [[ name: "DCO 2 Level 6", min: 0, max: 99, step: 1, init: 0, group: "DCO 2 Envelope" ]];
+    input event float dco2Level7             [[ name: "DCO 2 Level 7", min: 0, max: 99, step: 1, init: 0, group: "DCO 2 Envelope" ]];
+    input event float dco2Level8             [[ name: "DCO 2 Level 8", min: 0, max: 99, step: 1, init: 0, group: "DCO 2 Envelope" ]];
+    input event float dco2Sustain            [[ name: "DCO 2 Sustain Step", min: 0, max: 8, step: 1, init: 1, group: "DCO 2 Envelope" ]];
+    input event float dco2End                [[ name: "DCO 2 End Step", min: 1, max: 8, step: 1, init: 8, group: "DCO 2 Envelope" ]];
+    input event float dcw2Rate1              [[ name: "DCW 2 Rate 1", min: 0, max: 99, step: 1, init: 99, group: "DCW 2 Envelope" ]];
+    input event float dcw2Rate2              [[ name: "DCW 2 Rate 2", min: 0, max: 99, step: 1, init: 50, group: "DCW 2 Envelope" ]];
+    input event float dcw2Rate3              [[ name: "DCW 2 Rate 3", min: 0, max: 99, step: 1, init: 50, group: "DCW 2 Envelope" ]];
+    input event float dcw2Rate4              [[ name: "DCW 2 Rate 4", min: 0, max: 99, step: 1, init: 50, group: "DCW 2 Envelope" ]];
+    input event float dcw2Rate5              [[ name: "DCW 2 Rate 5", min: 0, max: 99, step: 1, init: 50, group: "DCW 2 Envelope" ]];
+    input event float dcw2Rate6              [[ name: "DCW 2 Rate 6", min: 0, max: 99, step: 1, init: 50, group: "DCW 2 Envelope" ]];
+    input event float dcw2Rate7              [[ name: "DCW 2 Rate 7", min: 0, max: 99, step: 1, init: 50, group: "DCW 2 Envelope" ]];
+    input event float dcw2Rate8              [[ name: "DCW 2 Rate 8", min: 0, max: 99, step: 1, init: 50, group: "DCW 2 Envelope" ]];
+    input event float dcw2Level1             [[ name: "DCW 2 Level 1", min: 0, max: 99, step: 1, init: 99, group: "DCW 2 Envelope" ]];
+    input event float dcw2Level2             [[ name: "DCW 2 Level 2", min: 0, max: 99, step: 1, init: 0, group: "DCW 2 Envelope" ]];
+    input event float dcw2Level3             [[ name: "DCW 2 Level 3", min: 0, max: 99, step: 1, init: 0, group: "DCW 2 Envelope" ]];
+    input event float dcw2Level4             [[ name: "DCW 2 Level 4", min: 0, max: 99, step: 1, init: 0, group: "DCW 2 Envelope" ]];
+    input event float dcw2Level5             [[ name: "DCW 2 Level 5", min: 0, max: 99, step: 1, init: 0, group: "DCW 2 Envelope" ]];
+    input event float dcw2Level6             [[ name: "DCW 2 Level 6", min: 0, max: 99, step: 1, init: 0, group: "DCW 2 Envelope" ]];
+    input event float dcw2Level7             [[ name: "DCW 2 Level 7", min: 0, max: 99, step: 1, init: 0, group: "DCW 2 Envelope" ]];
+    input event float dcw2Level8             [[ name: "DCW 2 Level 8", min: 0, max: 99, step: 1, init: 0, group: "DCW 2 Envelope" ]];
+    input event float dcw2Sustain            [[ name: "DCW 2 Sustain Step", min: 0, max: 8, step: 1, init: 1, group: "DCW 2 Envelope" ]];
+    input event float dcw2End                [[ name: "DCW 2 End Step", min: 1, max: 8, step: 1, init: 8, group: "DCW 2 Envelope" ]];
+    input event float dca2Rate1              [[ name: "DCA 2 Rate 1", min: 0, max: 99, step: 1, init: 99, group: "DCA 2 Envelope" ]];
+    input event float dca2Rate2              [[ name: "DCA 2 Rate 2", min: 0, max: 99, step: 1, init: 50, group: "DCA 2 Envelope" ]];
+    input event float dca2Rate3              [[ name: "DCA 2 Rate 3", min: 0, max: 99, step: 1, init: 50, group: "DCA 2 Envelope" ]];
+    input event float dca2Rate4              [[ name: "DCA 2 Rate 4", min: 0, max: 99, step: 1, init: 50, group: "DCA 2 Envelope" ]];
+    input event float dca2Rate5              [[ name: "DCA 2 Rate 5", min: 0, max: 99, step: 1, init: 50, group: "DCA 2 Envelope" ]];
+    input event float dca2Rate6              [[ name: "DCA 2 Rate 6", min: 0, max: 99, step: 1, init: 50, group: "DCA 2 Envelope" ]];
+    input event float dca2Rate7              [[ name: "DCA 2 Rate 7", min: 0, max: 99, step: 1, init: 50, group: "DCA 2 Envelope" ]];
+    input event float dca2Rate8              [[ name: "DCA 2 Rate 8", min: 0, max: 99, step: 1, init: 50, group: "DCA 2 Envelope" ]];
+    input event float dca2Level1             [[ name: "DCA 2 Level 1", min: 0, max: 99, step: 1, init: 99, group: "DCA 2 Envelope" ]];
+    input event float dca2Level2             [[ name: "DCA 2 Level 2", min: 0, max: 99, step: 1, init: 0, group: "DCA 2 Envelope" ]];
+    input event float dca2Level3             [[ name: "DCA 2 Level 3", min: 0, max: 99, step: 1, init: 0, group: "DCA 2 Envelope" ]];
+    input event float dca2Level4             [[ name: "DCA 2 Level 4", min: 0, max: 99, step: 1, init: 0, group: "DCA 2 Envelope" ]];
+    input event float dca2Level5             [[ name: "DCA 2 Level 5", min: 0, max: 99, step: 1, init: 0, group: "DCA 2 Envelope" ]];
+    input event float dca2Level6             [[ name: "DCA 2 Level 6", min: 0, max: 99, step: 1, init: 0, group: "DCA 2 Envelope" ]];
+    input event float dca2Level7             [[ name: "DCA 2 Level 7", min: 0, max: 99, step: 1, init: 0, group: "DCA 2 Envelope" ]];
+    input event float dca2Level8             [[ name: "DCA 2 Level 8", min: 0, max: 99, step: 1, init: 0, group: "DCA 2 Envelope" ]];
+    input event float dca2Sustain            [[ name: "DCA 2 Sustain Step", min: 0, max: 8, step: 1, init: 1, group: "DCA 2 Envelope" ]];
+    input event float dca2End                [[ name: "DCA 2 End Step", min: 1, max: 8, step: 1, init: 8, group: "DCA 2 Envelope" ]];
+
+    //==============================================================================
+    let numVoices = 8;
+    let numSteps = 8;
+    let maxHeld = 8;
+    let maxPending = 32;
+    let followFrames = 32;
+
+    let pitchKind = 0;
+    let waveKind = 1;
+    let ampKind = 2;
+
+    /// An envelope as the panel sets it: the rate and the level of each step from 0 to 99,
+    /// the step that is held while the key is, 0 for none, and the last step.
+    struct Envelope
+    {
+        float[numSteps] rate;
+        float[numSteps] level;
+        int sustain;
+        int end;
+    }
+
+    /// A line as the panel sets it. Its level is a gain, and its multiple what the frequency
+    /// of the note is multiplied by.
+    struct LineTone
+    {
+        int first;
+        int second;
+        float waveFollow;
+        float ampFollow;
+        float level;
+        float multiple;
+        Envelope pitch;
+        Envelope wave;
+        Envelope amp;
+    }
+
+    /// Where an envelope of a playing line is: semitones for the pitch, 0 to 1 for the others.
+    struct Stage
+    {
+        float value;
+        float target;
+        float increment;
+        int step;
+        bool finished;
+    }
+
+    struct LineVoice
+    {
+        Stage pitch;
+        Stage wave;
+        Stage amp;
+        float ampFollow;
+        float waveFollow;
+        float phase;
+        float gain;
+        bool alternate;
+    }
+
+    struct Voice
+    {
+        bool active;
+        bool held;
+        bool waits;
+        int note;
+        int nextNote;
+        bool nextGlides;
+        int64 age;
+        float glide;
+        float glideStep;
+        float noiseOffset;
+        int noiseCount;
+        LineVoice[2] lines;
+    }
+
+    LineTone[2] tone;
+    Voice[numVoices] voices;
+
+    std::midi::Message[maxPending] pending;
+    int numPending;
+    int[maxHeld] heldNotes;
+    int numHeld;
+    int64 clock;
+    float lfoPhase;
+    int lfoWait;
+    float midiBend;
+    int64 noiseState = 12345;
+    float dcIn, dcOut;
+    float smoothing;
+    int followCount;
+
+    event dco1WaveFirst (float v)   { tone[0].first = int (v) + 1; }
+    event dco1WaveSecond (float v)  { tone[0].second = int (v); }
+    event dcw1KeyFollow (float v)   { tone[0].waveFollow = v; }
+    event dca1KeyFollow (float v)   { tone[0].ampFollow = v; }
+    event line1Level (float v)      { tone[0].level = v * v / 9801.0f; }
+    event line1Multiple (float v)   { tone[0].multiple = v < 0.5f ? 0.5f : float (int (v + 0.5f)); }
+    event dco1Rate1 (float v)       { tone[0].pitch.rate[0] = v; }
+    event dco1Rate2 (float v)       { tone[0].pitch.rate[1] = v; }
+    event dco1Rate3 (float v)       { tone[0].pitch.rate[2] = v; }
+    event dco1Rate4 (float v)       { tone[0].pitch.rate[3] = v; }
+    event dco1Rate5 (float v)       { tone[0].pitch.rate[4] = v; }
+    event dco1Rate6 (float v)       { tone[0].pitch.rate[5] = v; }
+    event dco1Rate7 (float v)       { tone[0].pitch.rate[6] = v; }
+    event dco1Rate8 (float v)       { tone[0].pitch.rate[7] = v; }
+    event dco1Level1 (float v)      { tone[0].pitch.level[0] = v; }
+    event dco1Level2 (float v)      { tone[0].pitch.level[1] = v; }
+    event dco1Level3 (float v)      { tone[0].pitch.level[2] = v; }
+    event dco1Level4 (float v)      { tone[0].pitch.level[3] = v; }
+    event dco1Level5 (float v)      { tone[0].pitch.level[4] = v; }
+    event dco1Level6 (float v)      { tone[0].pitch.level[5] = v; }
+    event dco1Level7 (float v)      { tone[0].pitch.level[6] = v; }
+    event dco1Level8 (float v)      { tone[0].pitch.level[7] = v; }
+    event dco1Sustain (float v)     { tone[0].pitch.sustain = int (v); }
+    event dco1End (float v)         { tone[0].pitch.end = int (v); }
+    event dcw1Rate1 (float v)       { tone[0].wave.rate[0] = v; }
+    event dcw1Rate2 (float v)       { tone[0].wave.rate[1] = v; }
+    event dcw1Rate3 (float v)       { tone[0].wave.rate[2] = v; }
+    event dcw1Rate4 (float v)       { tone[0].wave.rate[3] = v; }
+    event dcw1Rate5 (float v)       { tone[0].wave.rate[4] = v; }
+    event dcw1Rate6 (float v)       { tone[0].wave.rate[5] = v; }
+    event dcw1Rate7 (float v)       { tone[0].wave.rate[6] = v; }
+    event dcw1Rate8 (float v)       { tone[0].wave.rate[7] = v; }
+    event dcw1Level1 (float v)      { tone[0].wave.level[0] = v; }
+    event dcw1Level2 (float v)      { tone[0].wave.level[1] = v; }
+    event dcw1Level3 (float v)      { tone[0].wave.level[2] = v; }
+    event dcw1Level4 (float v)      { tone[0].wave.level[3] = v; }
+    event dcw1Level5 (float v)      { tone[0].wave.level[4] = v; }
+    event dcw1Level6 (float v)      { tone[0].wave.level[5] = v; }
+    event dcw1Level7 (float v)      { tone[0].wave.level[6] = v; }
+    event dcw1Level8 (float v)      { tone[0].wave.level[7] = v; }
+    event dcw1Sustain (float v)     { tone[0].wave.sustain = int (v); }
+    event dcw1End (float v)         { tone[0].wave.end = int (v); }
+    event dca1Rate1 (float v)       { tone[0].amp.rate[0] = v; }
+    event dca1Rate2 (float v)       { tone[0].amp.rate[1] = v; }
+    event dca1Rate3 (float v)       { tone[0].amp.rate[2] = v; }
+    event dca1Rate4 (float v)       { tone[0].amp.rate[3] = v; }
+    event dca1Rate5 (float v)       { tone[0].amp.rate[4] = v; }
+    event dca1Rate6 (float v)       { tone[0].amp.rate[5] = v; }
+    event dca1Rate7 (float v)       { tone[0].amp.rate[6] = v; }
+    event dca1Rate8 (float v)       { tone[0].amp.rate[7] = v; }
+    event dca1Level1 (float v)      { tone[0].amp.level[0] = v; }
+    event dca1Level2 (float v)      { tone[0].amp.level[1] = v; }
+    event dca1Level3 (float v)      { tone[0].amp.level[2] = v; }
+    event dca1Level4 (float v)      { tone[0].amp.level[3] = v; }
+    event dca1Level5 (float v)      { tone[0].amp.level[4] = v; }
+    event dca1Level6 (float v)      { tone[0].amp.level[5] = v; }
+    event dca1Level7 (float v)      { tone[0].amp.level[6] = v; }
+    event dca1Level8 (float v)      { tone[0].amp.level[7] = v; }
+    event dca1Sustain (float v)     { tone[0].amp.sustain = int (v); }
+    event dca1End (float v)         { tone[0].amp.end = int (v); }
+    event dco2WaveFirst (float v)   { tone[1].first = int (v) + 1; }
+    event dco2WaveSecond (float v)  { tone[1].second = int (v); }
+    event dcw2KeyFollow (float v)   { tone[1].waveFollow = v; }
+    event dca2KeyFollow (float v)   { tone[1].ampFollow = v; }
+    event line2Level (float v)      { tone[1].level = v * v / 9801.0f; }
+    event line2Multiple (float v)   { tone[1].multiple = v < 0.5f ? 0.5f : float (int (v + 0.5f)); }
+    event dco2Rate1 (float v)       { tone[1].pitch.rate[0] = v; }
+    event dco2Rate2 (float v)       { tone[1].pitch.rate[1] = v; }
+    event dco2Rate3 (float v)       { tone[1].pitch.rate[2] = v; }
+    event dco2Rate4 (float v)       { tone[1].pitch.rate[3] = v; }
+    event dco2Rate5 (float v)       { tone[1].pitch.rate[4] = v; }
+    event dco2Rate6 (float v)       { tone[1].pitch.rate[5] = v; }
+    event dco2Rate7 (float v)       { tone[1].pitch.rate[6] = v; }
+    event dco2Rate8 (float v)       { tone[1].pitch.rate[7] = v; }
+    event dco2Level1 (float v)      { tone[1].pitch.level[0] = v; }
+    event dco2Level2 (float v)      { tone[1].pitch.level[1] = v; }
+    event dco2Level3 (float v)      { tone[1].pitch.level[2] = v; }
+    event dco2Level4 (float v)      { tone[1].pitch.level[3] = v; }
+    event dco2Level5 (float v)      { tone[1].pitch.level[4] = v; }
+    event dco2Level6 (float v)      { tone[1].pitch.level[5] = v; }
+    event dco2Level7 (float v)      { tone[1].pitch.level[6] = v; }
+    event dco2Level8 (float v)      { tone[1].pitch.level[7] = v; }
+    event dco2Sustain (float v)     { tone[1].pitch.sustain = int (v); }
+    event dco2End (float v)         { tone[1].pitch.end = int (v); }
+    event dcw2Rate1 (float v)       { tone[1].wave.rate[0] = v; }
+    event dcw2Rate2 (float v)       { tone[1].wave.rate[1] = v; }
+    event dcw2Rate3 (float v)       { tone[1].wave.rate[2] = v; }
+    event dcw2Rate4 (float v)       { tone[1].wave.rate[3] = v; }
+    event dcw2Rate5 (float v)       { tone[1].wave.rate[4] = v; }
+    event dcw2Rate6 (float v)       { tone[1].wave.rate[5] = v; }
+    event dcw2Rate7 (float v)       { tone[1].wave.rate[6] = v; }
+    event dcw2Rate8 (float v)       { tone[1].wave.rate[7] = v; }
+    event dcw2Level1 (float v)      { tone[1].wave.level[0] = v; }
+    event dcw2Level2 (float v)      { tone[1].wave.level[1] = v; }
+    event dcw2Level3 (float v)      { tone[1].wave.level[2] = v; }
+    event dcw2Level4 (float v)      { tone[1].wave.level[3] = v; }
+    event dcw2Level5 (float v)      { tone[1].wave.level[4] = v; }
+    event dcw2Level6 (float v)      { tone[1].wave.level[5] = v; }
+    event dcw2Level7 (float v)      { tone[1].wave.level[6] = v; }
+    event dcw2Level8 (float v)      { tone[1].wave.level[7] = v; }
+    event dcw2Sustain (float v)     { tone[1].wave.sustain = int (v); }
+    event dcw2End (float v)         { tone[1].wave.end = int (v); }
+    event dca2Rate1 (float v)       { tone[1].amp.rate[0] = v; }
+    event dca2Rate2 (float v)       { tone[1].amp.rate[1] = v; }
+    event dca2Rate3 (float v)       { tone[1].amp.rate[2] = v; }
+    event dca2Rate4 (float v)       { tone[1].amp.rate[3] = v; }
+    event dca2Rate5 (float v)       { tone[1].amp.rate[4] = v; }
+    event dca2Rate6 (float v)       { tone[1].amp.rate[5] = v; }
+    event dca2Rate7 (float v)       { tone[1].amp.rate[6] = v; }
+    event dca2Rate8 (float v)       { tone[1].amp.rate[7] = v; }
+    event dca2Level1 (float v)      { tone[1].amp.level[0] = v; }
+    event dca2Level2 (float v)      { tone[1].amp.level[1] = v; }
+    event dca2Level3 (float v)      { tone[1].amp.level[2] = v; }
+    event dca2Level4 (float v)      { tone[1].amp.level[3] = v; }
+    event dca2Level5 (float v)      { tone[1].amp.level[4] = v; }
+    event dca2Level6 (float v)      { tone[1].amp.level[5] = v; }
+    event dca2Level7 (float v)      { tone[1].amp.level[6] = v; }
+    event dca2Level8 (float v)      { tone[1].amp.level[7] = v; }
+    event dca2Sustain (float v)     { tone[1].amp.sustain = int (v); }
+    event dca2End (float v)         { tone[1].amp.end = int (v); }
+
+    //==============================================================================
+    /// What the sound chip moves an envelope by, 40000 times a second, at a rate from 0 to
+    /// 127: 8 to 15, doubled every 8 rates.
+    float chipSpeed (int rate)
+    {
+        return float ((8 | (rate & 7)) << (rate >> 3));
+    }
+
+    /// The level of a step: the volume and the bend of the phase from 0 to 1, the pitch in
+    /// semitones, in sixteenths up to 63 and in whole tones above, 66 being an octave. The
+    /// key follow of the wave is taken from each of its levels.
+    float levelOf (int kind, float panel, float follow)
+    {
+        if (kind == ampKind)
+            return panel < 1.0f ? 0.0f : (panel + 28.0f) / 127.0f;
+
+        if (kind == waveKind)
+            return max (0.0f, float (int (panel + 0.5f) * 127 / 99) - follow) / 127.0f;
+
+        return panel < 64.0f ? panel / 16.0f : (panel - 60.0f) * 2.0f;
+    }
+
+    /// How fast a step moves to its level, in a second: from over a minute for the whole
+    /// range to a few milliseconds. The key follow of the volume is added to each of its
+    /// rates, and its last step is no faster than a rate of 85.
+    float speedOf (int kind, float panel, float follow, bool ends)
+    {
+        let rate = int (panel + 0.5f);
+
+        if (kind == pitchKind)
+            return 0.038147f * chipSpeed (rate * 127 / 99);
+
+        if (kind == waveKind)
+            return 0.00060074f * chipSpeed (8 + rate * 119 / 99);
+
+        return 0.0012015f * chipSpeed (min (rate * 119 / 99 + int (follow), ends ? 102 : 127));
+    }
+
+    void enter (Stage& stage, const Envelope& envelope, int step, int kind, float follow)
+    {
+        let ends = step >= envelope.end - 1;
+
+        stage.step = step;
+        stage.finished = false;
+        stage.target = ends ? 0.0f : levelOf (kind, envelope.level.at (step), follow);
+        stage.increment = speedOf (kind, envelope.rate.at (step), follow, ends) / float (processor.frequency);
+    }
+
+    void tick (Stage& stage, const Envelope& envelope, int kind, float follow, bool held)
+    {
+        if (stage.finished)
+            return;
+
+        let distance = stage.target - stage.value;
+
+        if (abs (distance) > stage.increment)
+        {
+            stage.value += distance > 0.0f ? stage.increment : -stage.increment;
+            return;
+        }
+
+        stage.value = stage.target;
+
+        if (stage.step >= envelope.end - 1)
+            stage.finished = true;
+        else if (! (held && stage.step == envelope.sustain - 1))
+            enter (stage, envelope, stage.step + 1, kind, follow);
+    }
+
+    /// A step that plays goes by the rate and the level the panel has for it now.
+    void retarget (Stage& stage, const Envelope& envelope, int kind, float follow)
+    {
+        if (! stage.finished)
+            enter (stage, envelope, stage.step, kind, follow);
+    }
+
+    /// A released key goes on from the step after the sustain point when the envelope was
+    /// waiting there, and to the last step from anywhere else.
+    void release (Stage& stage, const Envelope& envelope, int kind, float follow)
+    {
+        if (stage.finished)
+            return;
+
+        let waited = stage.step == envelope.sustain - 1 && stage.value == stage.target;
+
+        enter (stage, envelope, waited ? stage.step + 1 : max (0, envelope.end - 1), kind, follow);
+    }
+
+    /// The volume of a voice that is given another note falls first, in a few milliseconds.
+    void damp (Stage& stage)
+    {
+        stage.step = numSteps - 1;
+        stage.target = 0.0f;
+        stage.increment = 0.0012015f * chipSpeed (107) / float (processor.frequency);
+    }
+
+    /// The scale of the times of the instrument: 0 to 15 as they are, then sixteen steps to
+    /// every doubling.
+    float scaleOf (float panel)
+    {
+        let steps = int (panel + 0.5f);
+
+        return float (steps < 16 ? steps : ((17 + (steps & 15)) << ((steps >> 4) - 1)) - 1);
+    }
+
+    //==============================================================================
+    /// The cosine of the bent phase, from -1 to 1: `position` is where the cycle is, from 0
+    /// to 1, and `depth` how far the phase is bent, a sine at 0. The three resonant waves
+    /// run a faster cosine through a window instead, as a filter rings.
+    float shape (int wave, int window, float position, float depth)
+    {
+        let pivot = 0.5f - 0.5f * depth;
+        let half = position < 0.5f ? position : position - 0.5f;
+        float angle = position;
+
+        if (wave == 1)
+            angle = position < pivot ? position * 0.5f / pivot
+                                     : 0.5f + (position - pivot) * 0.5f / (1.0f - pivot);
+        else if (wave == 2)
+            angle = (half < pivot ? half * 0.5f / pivot : 0.5f) + (position < 0.5f ? 0.0f : 0.5f);
+        else if (wave == 3)
+            angle = position < 2.0f * pivot ? position / (2.0f * pivot) : 1.0f;
+        else if (wave == 4)
+            angle = position < pivot ? position / pivot : (position - pivot) / (1.0f - pivot);
+        else if (wave == 5)
+            angle = position < 0.5f ? position : (half < pivot ? 0.5f + half * 0.5f / pivot : 1.0f);
+        else
+            angle = position * (1.0f + depth * 16.0f);
+
+        float gain = 1.0f;
+
+        if (window == 6)
+            gain = 1.0f - position;
+        else if (window == 7)
+            gain = position < 0.5f ? 2.0f * position : 2.0f - 2.0f * position;
+        else if (window == 8)
+            gain = position < 0.5f ? 1.0f : 2.0f - 2.0f * position;
+
+        return (1.0f - cos (float (twoPi) * angle)) * gain - 1.0f;
+    }
+
+    //==============================================================================
+    bool isMono()               { return solo || toneMix; }
+    bool hasTwoLines()          { return lineSelect > 1.5f; }
+    int toneOfLine (int line)   { return line == 0 ? (lineSelect > 0.5f && lineSelect < 1.5f ? 1 : 0) : (lineSelect < 2.5f ? 1 : 0); }
+
+    /// How much of its key follow a key gets, from 0 to 127: none at the lowest C of the
+    /// keyboard and all of it five octaves above, twice as much with every octave.
+    float followAt (float key)
+    {
+        return max (0.0f, floor (131.0f * pow (2.0f, (clamp (floor (key), 36.0f, 96.0f) - 96.0f) / 12.0f) - 3.6f));
+    }
+
+    /// What a key follow from 0 to 9 comes to at the top: rates added to those of the
+    /// volume, and levels of 127 taken from those of the wave.
+    float ampFollowOf (float panel)     { return floor (8.0f * panel + 0.285f * panel * panel); }
+    float waveFollowOf (float panel)    { return panel < 0.5f ? 0.0f : (panel < 7.5f ? 18.0f + 13.0f * panel : (panel < 8.5f ? 146.0f : 255.0f)); }
+
+    /// The detune of the second line, in semitones. The fine steps are 64ths of one, with
+    /// one skipped after every fifteen.
+    float detune()
+    {
+        let fine = int (detuneFine + 0.5f);
+        let amount = detuneOctave * 12.0f + detuneNote + float (fine + max (0, fine - 1) / 15) / 64.0f;
+
+        return detunePolarity > 0.5f ? -amount : amount;
+    }
+
+    /// How long a glide takes in seconds, however far it goes.
+    float glideTime()
+    {
+        let speed = portamentoTime < 0.5f ? 2048.0f
+                                          : (portamentoTime < 4.5f ? 1152.0f - 128.0f * portamentoTime : scaleOf (100.0f - portamentoTime));
+
+        return 16.7756f / speed;
+    }
+
+    void glideTo (Voice& v, int note)
+    {
+        v.glide += float (v.note - note);
+        v.glideStep = abs (v.glide) / max (1.0f, glideTime() * float (processor.frequency));
+        v.note = note;
+    }
+
+    /// A note starts from silence, at the bottom of its wave. Its voice glides from the note
+    /// it played before.
+    void begin (Voice& v, int note, bool glides)
+    {
+        if (! (portamentoOn && glides && v.age > 0))
+        {
+            v.note = note;
+            v.glide = 0.0f;
+        }
+
+        glideTo (v, note);
+
+        v.active = true;
+        v.held = true;
+        v.waits = false;
+        v.age = ++clock;
+
+        for (wrap<2> line)
+        {
+            let t = tone.at (toneOfLine (int (line)));
+            let part = followAt (float (note) + keyTranspose + octave * 12.0f + (line == 1 ? detune() : 0.0f));
+
+            v.lines[line].ampFollow = floor (part * ampFollowOf (t.ampFollow) / 256.0f);
+            v.lines[line].waveFollow = floor (part * waveFollowOf (t.waveFollow) / 256.0f);
+            v.lines[line].pitch.value = 0.0f;
+            v.lines[line].wave.value = 0.0f;
+            v.lines[line].amp.value = 0.0f;
+            v.lines[line].phase = 0.0f;
+            v.lines[line].alternate = false;
+
+            enter (v.lines[line].pitch, t.pitch, 0, pitchKind, 0.0f);
+            enter (v.lines[line].wave, t.wave, 0, waveKind, v.lines[line].waveFollow);
+            enter (v.lines[line].amp, t.amp, 0, ampKind, v.lines[line].ampFollow);
+        }
+    }
+
+    /// A key for a voice that still sounds: one that is held in solo, with the portamento,
+    /// only changes its pitch. Any other is damped first and starts its note when it is silent.
+    void start (Voice& v, int note, bool glides)
+    {
+        if (v.waits)
+        {
+            v.nextNote = note;
+            v.nextGlides = glides;
+        }
+        else if (! v.active)
+        {
+            begin (v, note, glides);
+        }
+        else if (isMono() && glides && portamentoOn && v.held)
+        {
+            glideTo (v, note);
+        }
+        else
+        {
+            v.waits = true;
+            v.held = false;
+            v.nextNote = note;
+            v.nextGlides = glides;
+
+            for (wrap<2> line)
+                damp (v.lines[line].amp);
+        }
+    }
+
+    bool isDamped (const Voice& v)
+    {
+        return v.lines[0].amp.finished && (! hasTwoLines() || v.lines[1].amp.finished);
+    }
+
+    void stop (Voice& v)
+    {
+        v.held = false;
+
+        // The note it was damped for never starts
+        if (v.waits)
+        {
+            v.waits = false;
+            return;
+        }
+
+        for (wrap<2> line)
+        {
+            let t = tone.at (toneOfLine (int (line)));
+
+            release (v.lines[line].pitch, t.pitch, pitchKind, 0.0f);
+            release (v.lines[line].wave, t.wave, waveKind, v.lines[line].waveFollow);
+            release (v.lines[line].amp, t.amp, ampKind, v.lines[line].ampFollow);
+        }
+    }
+
+    void noteOn (int note)
+    {
+        // The vibrato is one for every voice: it starts again with a key that is alone
+        bool alone = true;
+
+        for (wrap<numVoices> i)
+            if (voices[i].held || voices[i].waits)
+                alone = false;
+
+        if (alone)
+        {
+            lfoPhase = 0.0f;
+            lfoWait = int (scaleOf (vibratoDelay) * 0.0081912f * float (processor.frequency));
+        }
+
+        if (isMono())
+        {
+            if (numHeld < maxHeld)
+                heldNotes.at (numHeld++) = note;
+
+            start (voices[0], note, numHeld > 1);
+            return;
+        }
+
+        // Eight lines to play with: a free voice, or else the one that started first
+        let limit = hasTwoLines() ? numVoices / 2 : numVoices;
+        int chosen = 0;
+
+        for (int i = 0; i < limit; ++i)
+        {
+            if (! voices.at (i).active)
+            {
+                chosen = i;
+                break;
+            }
+
+            if (voices.at (i).age < voices.at (chosen).age)
+                chosen = i;
+        }
+
+        start (voices.at (chosen), note, true);
+    }
+
+    void noteOff (int note)
+    {
+        if (isMono())
+        {
+            int kept = 0;
+
+            for (int i = 0; i < numHeld; ++i)
+                if (heldNotes.at (i) != note)
+                    heldNotes.at (kept++) = heldNotes.at (i);
+
+            numHeld = kept;
+
+            if ((voices[0].waits ? voices[0].nextNote : voices[0].note) != note || ! (voices[0].held || voices[0].waits))
+                return;
+
+            // The key held before sounds again
+            if (numHeld > 0)
+                start (voices[0], heldNotes.at (numHeld - 1), true);
+            else
+                stop (voices[0]);
+
+            return;
+        }
+
+        for (wrap<numVoices> i)
+            if (voices[i].waits ? voices[i].nextNote == note : (voices[i].held && voices[i].note == note))
+                stop (voices[i]);
+    }
+
+    /// The parameters are values, which an event can't read: the messages wait for the next frame.
+    event midiIn (std::midi::Message message)
+    {
+        if (numPending < maxPending)
+            pending.at (numPending++) = message;
+    }
+
+    void handle (std::midi::Message message)
+    {
+        if (message.getChannel1to16() != int (midiChannel))
+            return;
+
+        if (message.isNoteOn())
+        {
+            noteOn (message.getNoteNumber());
+        }
+        else if (message.isNoteOff())
+        {
+            noteOff (message.getNoteNumber());
+        }
+        else if (message.isPitchWheel())
+        {
+            midiBend = float (message.getPitchWheelValue() - 8192) / 8192.0f;
+        }
+        else if (message.isAllNotesOff() || message.isAllSoundOff())
+        {
+            numHeld = 0;
+
+            for (wrap<numVoices> i)
+                if (voices[i].held || voices[i].waits)
+                    stop (voices[i]);
+        }
+    }
+
+    //==============================================================================
+    /// The vibrato in semitones, once its delay has passed. Its waves start from the note
+    /// and the square one only goes above it.
+    float vibrato()
+    {
+        if (lfoWait > 0)
+        {
+            --lfoWait;
+            return 0.0f;
+        }
+
+        lfoPhase += 0.05961f * scaleOf (vibratoRate + 1.0f) / float (processor.frequency);
+
+        if (lfoPhase >= 1.0f)
+            lfoPhase -= 1.0f;
+
+        let p = lfoPhase;
+        let depth = vibratoDepth > 98.5f ? 12.0f : scaleOf (vibratoDepth + 1.0f) / 64.0f;
+
+        if (vibratoWave < 0.5f)  return depth * (p < 0.25f ? 4.0f * p : (p < 0.75f ? 2.0f - 4.0f * p : 4.0f * p - 4.0f));
+        if (vibratoWave < 1.5f)  return depth * (p < 0.5f ? 2.0f * p : 2.0f * p - 2.0f);
+        if (vibratoWave < 2.5f)  return depth * (1.0f - 2.0f * p);
+
+        return p < 0.5f ? 0.0f : depth;
+    }
+
+    float render (Voice& v, float shift, bool follows)
+    {
+        if (v.glide > 0.0f)
+            v.glide = max (0.0f, v.glide - v.glideStep);
+        else if (v.glide < 0.0f)
+            v.glide = min (0.0f, v.glide + v.glideStep);
+
+        let pitch = float (v.note) + v.glide + shift;
+
+        // The noise is a pitch jumping between the note and well above it, five thousand times a second
+        if (--v.noiseCount <= 0)
+        {
+            v.noiseCount = max (1, int (processor.frequency / 5000.0));
+            noiseState = (noiseState * 1103515245L + 12345L) & 0x7fffffffL;
+            v.noiseOffset = (noiseState & 0x10000L) != 0 ? 32.0f : 0.0f;
+        }
+
+        let twoLines = hasTwoLines();
+        float[2] samples;
+        bool sounding = false;
+
+        for (wrap<2> line)
+        {
+            if (line == 1 && ! twoLines)
+                break;
+
+            let t = tone.at (toneOfLine (int (line)));
+            let ampFollow = v.lines[line].ampFollow;
+            let waveFollow = v.lines[line].waveFollow;
+
+            // An envelope that is changed is heard in the keys that are held. A tail goes on as it was released
+            if (follows && v.held)
+            {
+                retarget (v.lines[line].pitch, t.pitch, pitchKind, 0.0f);
+                retarget (v.lines[line].wave, t.wave, waveKind, waveFollow);
+                retarget (v.lines[line].amp, t.amp, ampKind, ampFollow);
+            }
+
+            tick (v.lines[line].pitch, t.pitch, pitchKind, 0.0f, v.held);
+            tick (v.lines[line].wave, t.wave, waveKind, waveFollow, v.held);
+            tick (v.lines[line].amp, t.amp, ampKind, ampFollow, v.held);
+
+            if (v.lines[line].amp.finished && v.lines[line].gain < 0.0001f)
+                continue;
+
+            sounding = true;
+
+            // The instrument plays no higher than the C seven octaves above its lowest key
+            float linePitch = min (pitch + (line == 1 ? detune() : 0.0f) + v.lines[line].pitch.value, 120.0f);
+
+            if (line == 1 && noise)
+                linePitch += v.noiseOffset;
+
+            let frequency = min (440.0f * pow (2.0f, (min (linePitch, 135.0f) - 69.0f) / 12.0f) * t.multiple, 20000.0f);
+
+            let wave = v.lines[line].alternate && t.second > 0 ? t.second : t.first;
+            let window = t.first > 5 ? t.first : (t.second > 5 ? t.second : 0);
+
+            // A resonant wave is never left without its bend, and the bend closes for the highest notes
+            let bend = window > 0 ? max (v.lines[line].wave.value, 0.0551f) : v.lines[line].wave.value;
+            let depth = clamp (min (bend, 1.0f - frequency / 5000.0f), 0.0f, 1.0f) * 0.992f;
+            let level = v.lines[line].amp.value;
+            let volume = level > 0.0f && ! v.lines[line].amp.finished ? t.level * pow (2.0f, 13.0f * (level * 0.9941f - 1.0f)) : 0.0f;
+
+            // The volume of the instrument goes through the filter of its output: without
+            // one, the fastest steps of an envelope click
+            v.lines[line].gain += (volume - v.lines[line].gain) * smoothing;
+
+            samples[line] = shape (wave, window, v.lines[line].phase, depth) * v.lines[line].gain;
+
+            v.lines[line].phase += frequency / float (processor.frequency);
+
+            if (v.lines[line].phase >= 1.0f)
+            {
+                v.lines[line].phase -= floor (v.lines[line].phase);
+                v.lines[line].alternate = ! v.lines[line].alternate;
+            }
+        }
+
+        v.active = sounding;
+
+        return samples[0] + (ring && twoLines ? samples[0] * samples[1] * 2.0f : samples[1]);
+    }
+
+    void main()
+    {
+        smoothing = 1.0f - exp (-1.0f / (0.002f * float (processor.frequency)));
+
+        loop
+        {
+            float sum = 0.0f;
+
+            for (int i = 0; i < numPending; ++i)
+                handle (pending.at (i));
+
+            numPending = 0;
+
+            if (power)
+            {
+                let wobble = vibrato();
+                let shift = keyTranspose + octave * 12.0f + masterTune / 100.0f
+                             + (midiBend + (pitchBend - 0.5f) * 2.0f) * bendRange + (vibratoOn ? wobble : 0.0f);
+
+                bool follows = false;
+
+                if (--followCount <= 0)
+                {
+                    followCount = followFrames;
+                    follows = true;
+                }
+
+                for (wrap<numVoices> i)
+                {
+                    if (voices[i].active)
+                        sum += render (voices[i], shift, follows);
+
+                    if (voices[i].waits && isDamped (voices[i]))
+                        begin (voices[i], voices[i].nextNote, voices[i].nextGlides);
+                }
+            }
+            else
+            {
+                numHeld = 0;
+
+                for (wrap<numVoices> i)
+                {
+                    voices[i].active = false;
+                    voices[i].held = false;
+                    voices[i].waits = false;
+                }
+            }
+
+            // The windows of the resonant waves leave the signal off center
+            dcOut = sum - dcIn + 0.995f * dcOut;
+            dcIn = sum;
+
+            let gain = volume * volume * 0.16f;
+
+            out <- float<2> (dcOut * gain, dcOut * gain);
+            advance();
+        }
+    }
+}

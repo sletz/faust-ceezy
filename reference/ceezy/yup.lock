@@ -1,0 +1,75 @@
+{
+  "lockVersion": 1,
+  "generator": "yup 0.10.0",
+  "manifestHash": "sha256-dba3d92c9d9bf0a6c773c41f74730562a63bb096b911d0e2001aa024ceddbdb0",
+  "project": {
+    "name": "ceezy",
+    "version": "0.1.0",
+    "description": "A cross-platform application and audio plugin built with YUP.",
+    "company": "YUP Audio",
+    "bundleId": "audio.yup.ceezy",
+    "url": "https://github.com/kunitoki/ceezy",
+    "email": "support@yourcompany.com"
+  },
+  "app": {
+    "name": "ceezy App",
+    "bundleId": "audio.yup.yuptemplate.app",
+    "category": "public.app-category.music"
+  },
+  "plugin": {
+    "name": "ceezy Plugin",
+    "bundleId": "audio.yup.ceezy.plugin",
+    "description": "A CZ-101 phase distortion synthesizer built with Cmajor and YUP.",
+    "code": "Cezy",
+    "manufacturerCode": "Yup!",
+    "aaxNativeCode": "CzNa",
+    "aaxAudiosuiteCode": "CzAs",
+    "aaxCategory": "AAX_ePlugInCategory_SWGenerators"
+  },
+  "custom": {
+    "productName": "ceezy",
+    "installerGuid": "28F190D9-1045-4E2D-B7BC-F7D875542C27",
+    "releasePlatforms": "macos windows linux wasm ios android"
+  },
+  "yup": {
+    "source": "git",
+    "version": "3.0.0",
+    "git": "https://github.com/kunitoki/yup.git",
+    "ref": "refs/heads/main",
+    "commit": "246da2f50fbbfbf303fc1100f496e70156b51734"
+  },
+  "dependencies": [
+    "yup_core",
+    "yup_events",
+    "yup_graphics",
+    "yup_gui",
+    "yup_gui_theme",
+    "yup_gui_widgets",
+    "yup_gui_markup",
+    "yup_audio_processors",
+    "yup_audio_gui",
+    "yup_3d",
+    "yup_renderer",
+    "libpng",
+    "cmajor"
+  ],
+  "groups": {
+  },
+  "packages": [
+    {
+      "name": "cmajor",
+      "vendor": "cmajor",
+      "version": "3.0.0",
+      "source": "registry",
+      "registry": "default",
+      "git": "https://github.com/kunitoki/yup-marketplace",
+      "commit": "aa9966ef9ea8641f9fccc373eeb2f8caf5fb9295",
+      "subdir": "hosted/cmajor",
+      "treeHash": "sha256-8aa7baeceb52fdcfa7a5df68a636c7a507d1dcd0ab5195be175fd987cb5e9def",
+      "cmake": "cmake/cmajor.cmake",
+      "dependencies": [
+        "yup_audio_processors"
+      ]
+    }
+  ]
+}

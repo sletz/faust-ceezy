@@ -1,0 +1,20 @@
+// The room the instrument of ceezy.yui is lit by: a panorama of soft boxes in the dark, the
+// image of studio.png. Its middle is behind the instrument, where the keys mirror it, and
+// its top straight above. Drawn again with:
+//
+//     yup_yui_tool render studio.yui --output studio.png --scale 1
+drawing Studio {
+    rect { bounds: bounds; fillGradient: linearGradient (#26272b, point (0, 0), #0a0a0b, point (0, 512)); }
+    rect { bounds: rect (0, 236, 1024, 40); fill: #3a3d44; feather: 30; }
+
+    // The large box above and behind, which is what the keys and the glass of the display show
+    rect { bounds: rect (330, 18, 364, 92); cornerRadius: 8; fill: #ffffff; feather: 10; }
+
+    // A warm one to the front left, a cold strip to the right, and a low one in front
+    rect { bounds: rect (850, 96, 120, 130); cornerRadius: 8; fill: #ffe9cc; feather: 12; }
+    rect { bounds: rect (214, 120, 34, 150); cornerRadius: 6; fill: #c8dcff; feather: 8; }
+    rect { bounds: rect (-60, 150, 150, 60); cornerRadius: 6; fill: #9a9fa8; feather: 14; }
+    rect { bounds: rect (964, 150, 150, 60); cornerRadius: 6; fill: #9a9fa8; feather: 14; }
+}
+
+Component { width: 1024; height: 512; drawing: Studio; }

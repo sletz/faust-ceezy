@@ -1,0 +1,12 @@
+{
+    "CmajorVersion":    1,
+    "ID":               "audio.yup.ceezy.plugin",
+    "version":          "1.0",
+    "name":             "Ceezy",
+    "description":      "A phase distortion synth after the Casio CZ-101, written in Cmajor.",
+    "category":         "generator",
+    "manufacturer":     "yup",
+    "isInstrument":     true,
+
+    "source":           "Ceezy.cmajor"
+}

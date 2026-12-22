@@ -1,0 +1,647 @@
+tokens {
+    property unit: number = 4;
+    property weight: number = 480;
+    property shell: color = #4b4f58;
+    property ink: color = #eeeeea;
+    property heading: color = #e2d640;
+    property accent: color = #9cc4f0;
+    property keyDark: color = #222428;
+    property keyLight: color = #d1c8b0;
+    property keyRed: color = #b4474f;
+}
+
+component Box : Mesh3D {
+    property w: number = 1;
+    property h: number = 1;
+    property d: number = 1;
+    property bevel: number = 0;
+
+    vertices: [-w / 2, 0, 0,  w / 2, 0, 0,  w / 2, 0, d,  -w / 2, 0, d,
+               -w / 2, h - bevel, 0,  w / 2, h - bevel, 0,  w / 2, h - bevel, d,  -w / 2, h - bevel, d,
+               bevel - w / 2, h, bevel,  w / 2 - bevel, h, bevel,  w / 2 - bevel, h, d - bevel,  bevel - w / 2, h, d - bevel];
+    indices: [8, 11, 10,  8, 10, 9,  0, 1, 2,  0, 2, 3,
+              3, 2, 6,  3, 6, 7,  7, 6, 10,  7, 10, 11,  1, 0, 4,  1, 4, 5,  5, 4, 8,  5, 8, 9,
+              2, 1, 5,  2, 5, 6,  6, 5, 9,  6, 9, 10,  0, 3, 7,  0, 7, 4,  4, 7, 11,  4, 11, 8];
+}
+
+component Face : Mesh3D {
+    vertices: [-0.5, 0, 0,  -0.5, 0, 1,  0.5, 0, 1,  0.5, 0, 0];
+    indices: [0, 1, 2,  0, 2, 3];
+    uvs: [0, 0,  0, 1,  1, 1,  1, 0];
+}
+
+component PanelKey : Node3D {
+    property key: string = "";
+    property mx: number = 0;
+    property mz: number = 0;
+    property led: boolean = false;
+    property lit: boolean = false;
+    property tint: color = keyDark;
+    signal onDown ();
+
+    position: [(mx - 338) * 0.001, 0.05, (mz - 104) * 0.001];
+
+    Model3D {
+        source: "hardware/key.glb";
+
+        Node3D {
+            node: "Cap"; class: "control cap";
+            onPress: { root.onDown (); action ("key", root.key, 1); }
+            onRelease: action ("key", root.key, 0);
+
+            Material3D { baseColor: root.tint; metallic: 0; roughness: 0.42; }
+        }
+
+        Node3D {
+            node: "Lamp"; visible: root.led;
+
+            Material3D { baseColor: #260705; metallic: 0; roughness: 0.15; clearcoat: 1; emissive: #ff2a1a;
+                         emissiveStrength: root.lit && params.power > 0.5 ? 7 : 0; }
+        }
+    }
+}
+
+component PianoKey : Node3D {
+    property note: integer = 60;
+    property shape: string = "natural";
+    property down: boolean = false;
+
+    class: pianokey;
+
+    Model3D {
+        source: format ("hardware/%s.glb", root.shape); class: "control ivory";
+        onPress: action ("note", root.note, 1); onRelease: action ("note", root.note, 0);
+    }
+}
+
+component Knob : Node3D {
+    property mx: number = 0;
+    property mz: number = 0;
+    property value: number = 0;
+    property minimum: number = 0;
+    property maximum: number = 99;
+    property step: number = 1;
+
+    position: [(mx - 338) * 0.001, 0.05, (mz - 104) * 0.001];
+
+    Model3D {
+        source: "hardware/knob.glb"; class: control;
+        rotation: [0, 150deg - 300deg * (root.value - root.minimum) / (root.maximum - root.minimum), 0];
+        onPress: drag (root.value, clamp (start + root.step * round (-dy * (root.maximum - root.minimum) * (shift ? 0.0005 : 0.005) / root.step),
+                                          root.minimum, root.maximum));
+    }
+}
+
+component Fader : Node3D {
+    property mx: number = 0;
+    property value: number = 0;
+    property minimum: number = 0;
+    property maximum: number = 99;
+    property step: number = 1;
+    property reversed: boolean = false;
+
+    position: [(mx - 338) * 0.001, 0.05, (90 - 104) * 0.001];
+
+    Model3D {
+        source: "hardware/fader.glb"; class: control;
+        position: [0, 0, -0.035 * (root.reversed ? root.maximum - root.value : root.value - root.minimum) / (root.maximum - root.minimum)];
+        onPress: drag (root.value, clamp (start + root.step * round ((root.reversed ? dy : -dy) * (root.maximum - root.minimum) / (self.width * 0.048) / root.step),
+                                          root.minimum, root.maximum));
+    }
+}
+
+component Lcd : Node3D {
+    Model3D { source: "hardware/lcd.glb"; }
+
+    Face {
+        position: [0, 0.0003, 0]; scale: [0.086, 1, 0.024]; surface: emissive;
+
+        Material3D { baseColor: #000000; metallic: 0; roughness: 0.6; emissiveStrength: 1.6; }
+
+        Component { width: 688; height: 192; drawing: LcdFace; }
+    }
+}
+
+component Frame : Component {
+    property titleFont: font = font ("title.ttf");
+
+    drawing: FrameArt;
+}
+
+component Plate : Node3D {
+    property side: string = "original";
+
+    class: plate;
+    children;
+}
+
+component Rig : Node3D {
+    property across: number = 0;
+    property up: number = 0;
+
+    rotation: [up * -6deg, 0, across * -8deg];
+    children;
+}
+
+drawing LcdFace {
+    let ink: #161c14;
+    let lit: params.power > 0.5;
+
+    rect { bounds: bounds; fill: lit ? #a9b693 : #1d2019; }
+
+    repeat row in 0 .. 2 {
+        repeat column in 0 .. 16 {
+            rect { bounds: rect (27 + column * 40, 22 + row * 84, 34, 60); fill: ink.withAlpha (0.045); visible: lit; }
+            text { bounds: rect (27 + column * 40, 12 + row * 84, 40, 76); text: info.lcd[row * 16 + column];
+                   font: defaultFont.withAxisValue ("wght", 600).withHeight (62); fill: ink.withAlpha (0.16); visible: lit; }
+            text { bounds: rect (24 + column * 40, 14 + row * 84, 40, 76); text: info.lcd[row * 16 + column];
+                   font: defaultFont.withAxisValue ("wght", 600).withHeight (62); fill: ink; visible: lit; }
+        }
+    }
+
+    rect { bounds: rect (28 + info.cursorColumn * 40, 84 + info.cursorRow * 84, 32, 6); fill: ink;
+           visible: lit && info.cursorColumn >= 0; }
+
+    rect { bounds: rect (0, 0, 18, bounds.height); fillGradient: linearGradient (ink.withAlpha (0.3), point (0, 0), ink.withAlpha (0), point (18, 0)); }
+    rect { bounds: rect (0, bounds.height - 14, bounds.width, 14);
+           fillGradient: linearGradient (ink.withAlpha (0), point (0, bounds.height - 14), ink.withAlpha (0.3), point (0, bounds.height)); }
+}
+
+drawing Caption {
+    property a: string = "";
+    property b: string = "";
+    property tone: color = ink;
+
+    let small: defaultFont.withAxisValue ("wght", weight).withHeight (4.3 * unit);
+    let wide: bounds.enlarged (12 * unit, 0);
+
+    text { bounds: rect (wide.x, wide.y, wide.width, wide.height / 2); text: a; font: small; fill: tone; visible: b != ""; }
+    text { bounds: rect (wide.x, wide.y + (b != "" ? wide.height / 2 : 0), wide.width, b != "" ? wide.height / 2 : wide.height);
+           text: b != "" ? b : a; font: small; fill: tone; }
+}
+
+drawing Section {
+    property title: string = "";
+
+    rect { bounds: rect (bounds.x, bounds.y + 6 * unit, bounds.width, 0.6 * unit); fill: accent; }
+    text { bounds: rect (bounds.x, bounds.y, bounds.width, 5.4 * unit); text: title; justification: centerLeft;
+           font: defaultFont.withAxisValue ("wght", weight).withHeight (4.8 * unit); letterSpacing: 2; fill: heading; }
+}
+
+drawing FrameArt {
+    rect { bounds: bounds; fill: shell; }
+
+    group {
+        transform: transform.translation (-3 * unit, -3 * unit);
+
+        text { bounds: rect (8 * unit, 6 * unit, 62 * unit, 13 * unit); text: "YUP"; justification: centerLeft;
+               font: titleFont.withHeight (12 * unit); letterSpacing: 5; fill: ink; }
+        text { bounds: rect (8 * unit, 21 * unit, 62 * unit, 6 * unit); text: "CEEZY"; justification: centerLeft;
+               font: titleFont.withHeight (7.8 * unit); letterSpacing: 2; fill: heading; }
+
+        use Caption { bounds: rect (8 * unit, 38.5 * unit, 28 * unit, 4.6 * unit); a: "POWER"; tone: heading; }
+        rect { bounds: rect (12 * unit, 49.5 * unit, 20 * unit, 6 * unit); cornerRadius: 1 * unit; fill: #08080a; }
+        use Caption { bounds: rect (42 * unit, 38.5 * unit, 28 * unit, 4.6 * unit); a: "PERFORM"; }
+
+        use Caption { bounds: rect (14 * unit, 74 * unit, 50 * unit, 4.6 * unit); a: "VOLUME"; tone: heading; }
+        rect { bounds: rect (14 * unit, 86 * unit, 50 * unit, 3 * unit); cornerRadius: 1.5 * unit; fill: #08080a; }
+        text { bounds: rect (9 * unit, 93 * unit, 14 * unit, 4 * unit); text: "MIN"; font: defaultFont.withAxisValue ("wght", weight).withHeight (3.4 * unit); fill: ink; }
+        text { bounds: rect (55 * unit, 93 * unit, 14 * unit, 4 * unit); text: "MAX"; font: defaultFont.withAxisValue ("wght", weight).withHeight (3.4 * unit); fill: ink; }
+    }
+}
+
+drawing CheekArt {
+    rect { bounds: bounds; fill: shell; }
+
+    group {
+        transform: transform.translation (-3 * unit, -113 * unit);
+
+        rect { bounds: rect (14.5 * unit, 138 * unit, 16 * unit, 40 * unit); cornerRadius: 2 * unit; fill: #08080a; }
+        use Caption { bounds: rect (4.5 * unit, 181 * unit, 36 * unit, 9.2 * unit); a: "PITCH"; b: "BEND"; tone: heading; }
+    }
+}
+
+drawing PanelArt {
+    rect { bounds: bounds; fill: shell; }
+
+    group {
+        transform: transform.translation (-79 * unit, -2 * unit);
+
+        use Section { bounds: rect (82 * unit, 3 * unit, 94 * unit, 7 * unit); title: "EFFECT"; }
+        use Section { bounds: rect (186 * unit, 3 * unit, 176 * unit, 7 * unit); title: "PROGRAMMER"; }
+        use Section { bounds: rect (374 * unit, 3 * unit, 96 * unit, 7 * unit); title: "DATA ENTRY"; }
+        use Section { bounds: rect (480 * unit, 3 * unit, 186 * unit, 7 * unit); title: "PARAMETER"; }
+
+        use Caption { bounds: rect (83 * unit, 40 * unit, 18 * unit, 9.2 * unit); a: "BEND"; b: "RANGE"; }
+        use Caption { bounds: rect (101 * unit, 40 * unit, 18 * unit, 9.2 * unit); a: "VIBRATO"; b: "ON/OFF"; }
+        use Caption { bounds: rect (83 * unit, 72 * unit, 36 * unit, 4.6 * unit); a: "PORTAMENTO"; }
+        use Caption { bounds: rect (83 * unit, 76.6 * unit, 18 * unit, 4.6 * unit); a: "TIME"; }
+        use Caption { bounds: rect (101 * unit, 76.6 * unit, 18 * unit, 4.6 * unit); a: "ON/OFF"; }
+        use Caption { bounds: rect (119 * unit, 72 * unit, 18 * unit, 9.2 * unit); a: "SOLO"; }
+        use Caption { bounds: rect (137 * unit, 72 * unit, 18 * unit, 9.2 * unit); a: "TONE"; b: "MIX"; }
+        use Caption { bounds: rect (155 * unit, 72 * unit, 18 * unit, 9.2 * unit); a: "KEY"; b: "TRANS."; }
+
+        use Caption { bounds: rect (187 * unit, 40 * unit, 54 * unit, 4.6 * unit); a: "MEMORY"; }
+        use Caption { bounds: rect (187 * unit, 44.6 * unit, 18 * unit, 4.6 * unit); a: "PRESET"; }
+        use Caption { bounds: rect (205 * unit, 44.6 * unit, 18 * unit, 4.6 * unit); a: "INTERN."; }
+        use Caption { bounds: rect (223 * unit, 44.6 * unit, 18 * unit, 4.6 * unit); a: "CARTR."; }
+        use Caption { bounds: rect (245 * unit, 40 * unit, 22 * unit, 9.2 * unit); a: "COMPARE"; b: "RECALL"; }
+        use Caption { bounds: rect (313 * unit, 40 * unit, 18 * unit, 9.2 * unit); a: "WRITE"; }
+        use Caption { bounds: rect (331 * unit, 40 * unit, 18 * unit, 9.2 * unit); a: "MIDI"; }
+
+        repeat i in 0 .. 8 {
+            text { bounds: rect ((187 + 18 * i) * unit, 73 * unit, 9 * unit, 8 * unit); text: format ("%d", i + 1); justification: centerRight;
+                   font: defaultFont.withAxisValue ("wght", weight).withHeight (6 * unit); fill: ink; }
+            text { bounds: rect ((197 + 18 * i) * unit, 75.5 * unit, 8 * unit, 5.5 * unit); text: format ("%d", i + 9); justification: centerLeft;
+                   font: defaultFont.withAxisValue ("wght", weight).withHeight (3.6 * unit); fill: accent; }
+        }
+
+        use Caption { bounds: rect (337 * unit, 72 * unit, 18 * unit, 9.2 * unit); a: "SELECT"; b: "9-16"; }
+
+        text { bounds: rect (380 * unit, 23 * unit, 86 * unit, 5 * unit); text: "DIGITAL SYNTHESIZER"; font: defaultFont.withAxisValue ("wght", weight).withHeight (3.8 * unit);
+               letterSpacing: 2; fill: ink; }
+        rect { bounds: rect (378 * unit, 28.5 * unit, 90 * unit, 27 * unit); cornerRadius: 1.5 * unit; fill: #0b0b0d; }
+
+        repeat i in 0 .. 8 {
+            group {
+                transform: transform.translation ((382.5 + 10.6 * i) * unit, 58 * unit);
+
+                path { data: ["M0 18 L24 2 L24 18", "M0 18 L0 2 L12 2 L12 18 L24 18", "M0 18 L0 2 L5 2 L5 18 L24 18",
+                              "M0 18 Q6 -12 12 18 Q18 -12 24 18", "M0 18 L12 2 L12 18 L17 18 L17 7 L24 18",
+                              "M0 18 L2 2 L5 16 L8 5 L11 15 L14 9 L17 14 L20 11 L24 13",
+                              "M0 12 L3 10 L6 15 L9 5 L12 18 L15 5 L18 15 L21 10 L24 12",
+                              "M0 18 L3 2 L6 18 L9 2 L12 18 L15 5 L18 16 L21 10 L24 13"][i];
+                       fill: none; stroke: heading; strokeWidth: 1.6; join: round; }
+                text { bounds: rect (26, 0, 12, 20); text: format ("%d", i + 1); font: defaultFont.withAxisValue ("wght", weight).withHeight (3.4 * unit); fill: heading; }
+            }
+        }
+
+        use Caption { bounds: rect (381 * unit, 76.6 * unit, 36 * unit, 4.6 * unit); a: "VALUE"; }
+        use Caption { bounds: rect (427 * unit, 76.6 * unit, 36 * unit, 4.6 * unit); a: "CURSOR"; }
+        use Caption { bounds: rect (381 * unit, 94.5 * unit, 18 * unit, 4.6 * unit); a: "SAVE"; }
+        use Caption { bounds: rect (399 * unit, 94.5 * unit, 18 * unit, 4.6 * unit); a: "LOAD"; }
+        polygon { center: point (390 * unit, 102.5 * unit); sides: 3; radius: 2 * unit; angle: 90deg; fill: ink; }
+        polygon { center: point (408 * unit, 102.5 * unit); sides: 3; radius: 2 * unit; angle: -90deg; fill: ink; }
+        polygon { center: point (436 * unit, 97.5 * unit); sides: 3; radius: 2 * unit; angle: 180deg; fill: ink; }
+        polygon { center: point (454 * unit, 97.5 * unit); sides: 3; radius: 2 * unit; fill: ink; }
+
+        repeat i in 0 .. 4 {
+            use Caption { bounds: rect ((479.75 + (i > 0 ? 16.5 : 0) + 33 * i) * unit, 40 * unit, 33 * unit, 4.6 * unit);
+                          a: ["ENV STEP", "DCO 1", "DCW 1", "DCA 1"][i]; }
+            use Caption { bounds: rect ((479.75 + (i > 0 ? 16.5 : 0) + 33 * i) * unit, 72 * unit, 33 * unit, 4.6 * unit);
+                          a: ["ENV POINT", "DCO 2", "DCW 2", "DCA 2"][i]; }
+        }
+
+        use Caption { bounds: rect (644.75 * unit, 40 * unit, 16.5 * unit, 4.6 * unit); a: "LINE"; }
+
+        repeat i in 0 .. 11 {
+            use Caption { bounds: rect ((479.75 + 16.5 * i) * unit, 44.6 * unit, 16.5 * unit, 4.6 * unit);
+                          a: ["DOWN", "UP", "VIBRATO", "WAVE", "ENV", "KEY F.", "ENV", "KEY F.", "ENV", "DETUNE", "SELECT"][i]; }
+            use Caption { bounds: rect ((479.75 + 16.5 * i) * unit, 76.6 * unit, 16.5 * unit, 4.6 * unit);
+                          a: ["SUSTAIN", "END", "OCTAVE", "WAVE", "ENV", "KEY F.", "ENV", "KEY F.", "ENV", "RING", "NOISE"][i]; }
+        }
+
+        use Caption { bounds: rect (479.75 * unit, 13 * unit, 33 * unit, 4.6 * unit); a: "MASTER TUNE"; tone: heading; }
+        polygon { center: point (488 * unit, 20.6 * unit); sides: 3; radius: 1.5 * unit; angle: 180deg; fill: ink; }
+        polygon { center: point (504.5 * unit, 20.6 * unit); sides: 3; radius: 1.5 * unit; fill: ink; }
+        use Caption { bounds: rect (524 * unit, 13 * unit, 27 * unit, 4.6 * unit); a: "INITIALIZE"; }
+
+        repeat i in 0 .. 4 {
+            use Caption { bounds: rect ((578.75 + 16.5 * i) * unit, 13 * unit, 16.5 * unit, 4.6 * unit); a: ["1", "2", "1+2'", "1+1'"][i]; }
+        }
+    }
+}
+
+drawing PerformArt {
+    rect { bounds: bounds; fill: shell; }
+
+    group {
+        transform: transform.translation (-79 * unit, -2 * unit);
+
+        use Section { bounds: rect (82 * unit, 3 * unit, 96 * unit, 7 * unit); title: "TONE"; }
+        use Section { bounds: rect (190 * unit, 3 * unit, 106 * unit, 7 * unit); title: "PERFORM"; }
+        use Section { bounds: rect (304 * unit, 3 * unit, 176 * unit, 7 * unit); title: "LINE 1"; }
+        use Section { bounds: rect (488 * unit, 3 * unit, 176 * unit, 7 * unit); title: "LINE 2"; }
+
+        text { bounds: rect (86 * unit, 23 * unit, 86 * unit, 5 * unit); text: "DIGITAL SYNTHESIZER"; font: defaultFont.withAxisValue ("wght", weight).withHeight (3.8 * unit);
+               letterSpacing: 2; fill: ink; }
+        rect { bounds: rect (84 * unit, 28.5 * unit, 90 * unit, 27 * unit); cornerRadius: 1.5 * unit; fill: #0b0b0d; }
+        use Caption { bounds: rect (83 * unit, 66 * unit, 54 * unit, 4.6 * unit); a: "MEMORY"; }
+        use Caption { bounds: rect (83 * unit, 70.6 * unit, 18 * unit, 4.6 * unit); a: "PRESET"; }
+        use Caption { bounds: rect (101 * unit, 70.6 * unit, 18 * unit, 4.6 * unit); a: "INTERN."; }
+        use Caption { bounds: rect (119 * unit, 70.6 * unit, 18 * unit, 4.6 * unit); a: "CARTR."; }
+        use Caption { bounds: rect (141 * unit, 70.6 * unit, 36 * unit, 4.6 * unit); a: "TONE"; }
+        polygon { center: point (150 * unit, 91.5 * unit); sides: 3; radius: 2 * unit; angle: 180deg; fill: ink; }
+        polygon { center: point (168 * unit, 91.5 * unit); sides: 3; radius: 2 * unit; fill: ink; }
+
+        repeat i in 0 .. 3 {
+            use Caption { bounds: rect ((190.5 + 35 * i) * unit, 40.5 * unit, 35 * unit, 4.6 * unit); a: ["LINE", "OCTAVE", "DETUNE"][i]; }
+            use Caption { bounds: rect ((190.5 + 35 * i) * unit, 72.5 * unit, 35 * unit, 4.6 * unit); a: ["VIB RATE", "VIB DEPTH", "PORTA TIME"][i]; }
+        }
+
+        repeat i in 0 .. 5 {
+            use Caption { bounds: rect ((190.25 + 19.5 * i) * unit, 81.5 * unit, 19.5 * unit, 4.6 * unit);
+                          a: ["VIBRATO", "PORTA", "SOLO", "RING", "NOISE"][i]; }
+        }
+
+        repeat n in 0 .. 2 {
+            repeat i in 0 .. 6 {
+                use Caption { bounds: rect ((302.5 + 184 * n + 29 * i) * unit, 36.5 * unit, 29 * unit, 4.6 * unit);
+                              a: ["WAVE", "WAVE 2", "BRIGHT", "KEY F.", "LEVEL", "MULT"][i]; }
+            }
+
+            repeat i in 0 .. 4 {
+                use Caption { bounds: rect ((308.5 + 184 * n + 19 * i) * unit, 98.5 * unit, 19 * unit, 4.6 * unit); a: ["A", "D", "S", "R"][i]; }
+                use Caption { bounds: rect ((394.5 + 184 * n + 19 * i) * unit, 98.5 * unit, 19 * unit, 4.6 * unit); a: ["A", "D", "S", "R"][i]; }
+                rect { bounds: rect ((316.8 + 184 * n + 19 * i) * unit, 55 * unit, 2.4 * unit, 41 * unit); cornerRadius: 1.2 * unit; fill: #08080a; }
+                rect { bounds: rect ((402.8 + 184 * n + 19 * i) * unit, 55 * unit, 2.4 * unit, 41 * unit); cornerRadius: 1.2 * unit; fill: #08080a; }
+            }
+
+            use Caption { bounds: rect ((308.5 + 184 * n) * unit, 45.5 * unit, 76 * unit, 4.6 * unit); a: ["DCW 1  WAVE", "DCW 2  WAVE"][n]; }
+            use Caption { bounds: rect ((394.5 + 184 * n) * unit, 45.5 * unit, 76 * unit, 4.6 * unit); a: ["DCA 1  AMP", "DCA 2  AMP"][n]; }
+        }
+    }
+}
+
+style {
+    .control { cursor: hand; }
+
+    .cap { position: [0, 0, 0]; transition: position 50ms easeOut; }
+    .cap:pressed { position: [0, -0.0022, 0]; }
+
+    .ivory { rotation: [0, 0, 0]; transition: rotation 60ms easeOut; }
+    .ivory:pressed { rotation: [3.2deg, 0, 0]; }
+    .pianokey[down=true] > .ivory { rotation: [3.2deg, 0, 0]; }
+
+    .plate { rotation: [0, 0, 0]; transition: rotation 800ms easeInOut; }
+    .plate[side=perform] { rotation: [180deg, 0, 0]; }
+}
+
+Stack {
+    id: editor;
+    width: 1400;
+    height: 520;
+
+    Scene3D {
+        id: scene;
+        tier: raster; softShadows: on; shadowResolution: 2048; ambientOcclusion: off; depthOfField: false;
+        background: #08090b; ambient: #060607; toneMapping: aces; exposure: 0.98; bloom: true; defaultLight: false;
+        environment: "studio.png"; environmentIntensity: 0.05;
+
+        Rig {
+            id: rig; position: [0, 0.05, -0.049];
+
+            Camera3D { position: [0, 1.75, 0.409]; lookAt: [0, -0.03, 0.049]; fov: 8.5deg; near: 0.2; far: 8; fStop: 2.0; focusDistance: 1.796; }
+        }
+
+        Light3D { type: directional; position: [-0.7, 1.05, 0.4]; lookAt: [0, 0.03, 0]; color: #fff1dd; intensity: 1.2;
+                  radius: 0.025; castsShadows: true; }
+        Light3D { type: spot; position: [-0.46, 0.6, 0.3]; lookAt: [-0.1, 0.05, -0.02]; color: #fff1dd; intensity: 0.9;
+                  innerCone: 18deg; outerCone: 48deg; radius: 0.03; }
+        Light3D { type: spot; position: [-0.145, 0.815, -0.257]; lookAt: [-0.1, 0.05, -0.05]; color: #fff6ea; intensity: 0.5;
+                  innerCone: 12deg; outerCone: 40deg; radius: 0.06; }
+        Light3D { type: spot; position: [0.6, 0.45, -0.4]; lookAt: [0.16, 0.05, 0]; color: #b4c8ff; intensity: 1.2;
+                  innerCone: 14deg; outerCone: 42deg; radius: 0.04; }
+
+        Face {
+            position: [0, 0, -1.5]; scale: [4, 1, 3];
+            onDrag: (e) => { set (rig.across, clamp (rig.across + e.dx * 0.004, -1, 1)); set (rig.up, clamp (rig.up - e.dy * 0.004, -1, 1)); }
+            onDoubleClick: { set (rig.across, 0); set (rig.up, 0); }
+
+            Material3D { baseColor: #1b1c1f; metallic: 0; roughness: 0.6; }
+        }
+
+        Box { position: [-0.299, 0, -0.104]; w: 0.078; h: 0.05; d: 0.112; bevel: 0.003;
+              Material3D { baseColor: shell; metallic: 0.6; roughness: 0.46; } }
+        Box { position: [0.039, 0, -0.104]; w: 0.598; h: 0.006; d: 0.112; Material3D { baseColor: #0c0c0e; metallic: 0; roughness: 0.8; } }
+        Box { position: [0.039, 0, -0.104]; w: 0.598; h: 0.05; d: 0.0014; Material3D { baseColor: shell; metallic: 0.6; roughness: 0.46; } }
+        Box { position: [0.039, 0, 0.0046]; w: 0.598; h: 0.05; d: 0.0034; Material3D { baseColor: shell; metallic: 0.6; roughness: 0.46; } }
+        Box { position: [0.3358, 0, -0.104]; w: 0.0044; h: 0.05; d: 0.112; Material3D { baseColor: shell; metallic: 0.6; roughness: 0.46; } }
+        Box { position: [0, 0, 0.006]; w: 0.676; h: 0.036; d: 0.098; bevel: 0.002;
+              Material3D { baseColor: #151618; metallic: 0; roughness: 0.5; } }
+        Box { position: [-0.3155, 0, 0.006]; w: 0.045; h: 0.05; d: 0.098; bevel: 0.003;
+              Material3D { baseColor: shell; metallic: 0.6; roughness: 0.46; } }
+        Box { position: [0.3155, 0, 0.006]; w: 0.045; h: 0.05; d: 0.098; bevel: 0.003;
+              Material3D { baseColor: shell; metallic: 0.6; roughness: 0.46; } }
+
+        Face {
+            position: [-0.2975, 0.0501, -0.101]; scale: [0.075, 1, 0.107]; surface: baseColor;
+
+            Material3D { baseColor: #ffffff; metallic: 1; roughness: 1; metallicRoughnessTexture: "hardware/frame-surface.png";
+                         occlusionTexture: "hardware/frame-surface.png"; normalTexture: "hardware/frame-normal.png"; }
+
+            Frame { id: frame; width: 300; height: 428; }
+        }
+
+        Model3D {
+            source: "hardware/slider.glb"; class: control;
+            position: [((params.power > 0.5 ? 27 : 17) - 338) * 0.001, 0.05, (52.5 - 104) * 0.001];
+            onPress: set (params.power, params.power > 0.5 ? 0 : 1);
+        }
+
+        Box {
+            position: [(22 - 338) * 0.001, 0.05, (45.8 - 104) * 0.001]; w: 0.003; h: 0.0012; d: 0.0015; bevel: 0.0003;
+
+            Material3D { baseColor: #260705; metallic: 0; roughness: 0.15; clearcoat: 1; emissive: #ff2a1a;
+                         emissiveStrength: params.power > 0.5 ? 6 : 0; }
+        }
+
+        PanelKey { key: "perform"; mx: 56; mz: 50; led: true; lit: info.perform; tint: keyRed; onDown: set (info.perform, ! info.perform); }
+
+        Face {
+            position: [-0.3155, 0.0501, 0.009]; scale: [0.039, 1, 0.092]; surface: baseColor;
+
+            Material3D { baseColor: #ffffff; metallic: 1; roughness: 1; metallicRoughnessTexture: "hardware/cheek-surface.png";
+                         occlusionTexture: "hardware/cheek-surface.png"; normalTexture: "hardware/cheek-normal.png"; }
+
+            Component { width: 156; height: 368; drawing: CheekArt; }
+        }
+
+        Model3D {
+            id: wheel; class: control; source: "hardware/wheel.glb";
+            position: [-0.3155, 0.03, 0.054];
+            rotation: [50deg, 0, 0]; turn: [-100deg, 0, 0];
+            value <=> params.pitchBend;
+            onRelease: set (params.pitchBend, 0.5);
+        }
+
+        Model3D {
+            id: volume; class: control; source: "hardware/slider.glb";
+            position: [-0.319, 0.05, -0.0165]; travel: [0.04, 0, 0];
+            value <=> params.volume;
+        }
+
+        Node3D {
+            position: [-0.28, 0.036, 0.012];
+
+            repeat octave in 0 .. 4 {
+                repeat degree in 0 .. 7 {
+                    PianoKey { position: [(octave * 7 + degree) * 0.02, 0, 0]; note: 36 + octave * 12 + [0, 2, 4, 5, 7, 9, 11][degree];
+                               rotation: [sin ((octave * 7 + degree) * 12.9898) * 0.3deg, 0, sin ((octave * 7 + degree) * 78.233) * 0.25deg];
+                               shape: ["natural-c", "natural-d", "natural-e", "natural-c", "natural-d", "natural-d", "natural-e"][degree];
+                               down: info.keys[int (octave * 12 + [0, 2, 4, 5, 7, 9, 11][degree])]; }
+
+                    if ([1, 1, 0, 1, 1, 1, 0][degree] > 0) {
+                        PianoKey { position: [(octave * 7 + degree) * 0.02 + 0.01, 0, 0]; shape: "sharp";
+                                   note: 37 + octave * 12 + [0, 2, 4, 5, 7, 9, 11][degree];
+                                   down: info.keys[int (1 + octave * 12 + [0, 2, 4, 5, 7, 9, 11][degree])]; }
+                    }
+                }
+            }
+
+            PianoKey { position: [0.56, 0, 0]; note: 84; down: info.keys[48]; }
+        }
+
+        Plate {
+            id: plate; position: [0.037, 0.042, -0.049]; side: info.perform ? "perform" : "original";
+
+            Box { position: [0, -0.008, -0.053]; w: 0.592; h: 0.016; d: 0.106; Material3D { baseColor: shell; metallic: 0.6; roughness: 0.46; } }
+
+            Node3D {
+                position: [-0.037, -0.042, 0.049]; visible: plate.rotation[0] < 179deg;
+
+                Face {
+                    position: [0.037, 0.0501, -0.102]; scale: [0.592, 1, 0.106]; surface: baseColor;
+
+                    Material3D { baseColor: #ffffff; metallic: 1; roughness: 1; metallicRoughnessTexture: "hardware/panel-surface.png";
+                         occlusionTexture: "hardware/panel-surface.png"; normalTexture: "hardware/panel-normal.png"; }
+
+                    Component { width: 2368; height: 424; drawing: PanelArt; }
+                }
+
+                Lcd { position: [0.085, 0.05, -0.074]; }
+
+                PanelKey { key: "bendRange"; mx: 92; mz: 54; led: true; lit: info.page == "bendRange"; }
+                PanelKey { key: "vibrato"; mx: 110; mz: 54; led: true; lit: params.vibratoOn > 0.5;
+                           onDown: if (params.vibratoDepth > 0) set (params.vibratoOn, params.vibratoOn > 0.5 ? 0 : 1); }
+                PanelKey { key: "portaTime"; mx: 92; mz: 86; led: true; lit: info.page == "portaTime"; }
+                PanelKey { key: "porta"; mx: 110; mz: 86; led: true; lit: params.portamentoOn > 0.5;
+                           onDown: set (params.portamentoOn, params.portamentoOn > 0.5 ? 0 : 1); }
+                PanelKey { key: "solo"; mx: 128; mz: 86; led: true; lit: params.solo > 0.5; onDown: set (params.solo, params.solo > 0.5 ? 0 : 1); }
+                PanelKey { key: "toneMix"; mx: 146; mz: 86; led: true; lit: params.toneMix > 0.5; }
+                PanelKey { key: "transpose"; mx: 164; mz: 86; led: true; lit: info.page == "transpose"; }
+
+                PanelKey { key: "preset"; mx: 196; mz: 54; led: true; lit: info.bank == "preset"; }
+                PanelKey { key: "internal"; mx: 214; mz: 54; led: true; lit: info.bank == "internal"; }
+                PanelKey { key: "cartridge"; mx: 232; mz: 54; led: true; lit: info.bank == "cartridge"; }
+                PanelKey { key: "compare"; mx: 256; mz: 54; led: true; lit: info.compare; tint: keyRed; }
+                PanelKey { key: "write"; mx: 322; mz: 54; led: true; lit: info.write; tint: keyRed; }
+                PanelKey { key: "midi"; mx: 340; mz: 54; led: true; lit: info.page == "midi"; }
+
+                repeat i in 0 .. 8 {
+                    PanelKey { key: format ("tone%d", i + 1); mx: 196 + 18 * i; mz: 86; led: true; lit: info.toneLed == i; tint: keyLight; }
+                }
+
+                PanelKey { key: "select"; mx: 346; mz: 86; led: true; lit: info.select; tint: keyLight; }
+
+                PanelKey { key: "valueDown"; mx: 390; mz: 86; }
+                PanelKey { key: "valueUp"; mx: 408; mz: 86; }
+                PanelKey { key: "cursorLeft"; mx: 436; mz: 86; }
+                PanelKey { key: "cursorRight"; mx: 454; mz: 86; }
+
+                repeat i in 0 .. 10 {
+                    PanelKey { key: ["stepDown", "stepUp", "vibratoEdit", "wave1", "dco1", "dcwFollow1", "dcw1", "dcaFollow1", "dca1", "detune"][i];
+                               mx: 488 + 16.5 * i; mz: 54; led: i > 1; tint: i > 1 ? keyLight : keyDark;
+                               lit: info.page == ["", "", "vibratoEdit", "wave1", "dco1", "dcwFollow1", "dcw1", "dcaFollow1", "dca1", "detune"][i]; }
+                }
+
+                repeat i in 0 .. 9 {
+                    PanelKey { key: ["sustain", "end", "octave", "wave2", "dco2", "dcwFollow2", "dcw2", "dcaFollow2", "dca2"][i];
+                               mx: 488 + 16.5 * i; mz: 86; led: i > 1; tint: i > 1 ? keyLight : keyDark;
+                               lit: info.page == ["", "", "octave", "wave2", "dco2", "dcwFollow2", "dcw2", "dcaFollow2", "dca2"][i]; }
+                }
+
+                PanelKey { key: "lineSelect"; mx: 653; mz: 54; tint: keyRed; onDown: set (params.lineSelect, params.lineSelect > 2.5 ? 0 : params.lineSelect + 1); }
+                PanelKey { key: "ring"; mx: 636.5; mz: 86; led: true; lit: params.ring > 0.5;
+                           onDown: { set (params.noise, 0); set (params.ring, params.ring > 0.5 ? 0 : 1); } }
+                PanelKey { key: "noise"; mx: 653; mz: 86; led: true; lit: params.noise > 0.5;
+                           onDown: { set (params.ring, 0); set (params.noise, params.noise > 0.5 ? 0 : 1); } }
+
+                PanelKey { key: "tuneDown"; mx: 488; mz: 24; }
+                PanelKey { key: "tuneUp"; mx: 504.5; mz: 24; }
+                PanelKey { key: "initialize"; mx: 537.5; mz: 24; led: true; lit: info.initialize; tint: keyRed; }
+
+                repeat i in 0 .. 4 {
+                    Box {
+                        position: [(587 + 16.5 * i - 338) * 0.001, 0.05, (26.5 - 104) * 0.001]; w: 0.004; h: 0.0014; d: 0.002; bevel: 0.0004;
+
+                        Material3D { baseColor: #260705; metallic: 0; roughness: 0.15; clearcoat: 1; emissive: #ff2a1a;
+                                     emissiveStrength: params.power > 0.5 && params.lineSelect > i - 0.5 && params.lineSelect < i + 0.5 ? 7 : 0; }
+                    }
+                }
+            }
+
+            Node3D {
+                rotation: [180deg, 0, 0]; visible: plate.rotation[0] > 1deg;
+
+                Node3D {
+                    position: [-0.037, -0.042, 0.049];
+
+                    Face {
+                        position: [0.037, 0.0501, -0.102]; scale: [0.592, 1, 0.106]; surface: baseColor;
+
+                        Material3D { baseColor: #ffffff; metallic: 1; roughness: 1; metallicRoughnessTexture: "hardware/panel-surface.png";
+                         occlusionTexture: "hardware/panel-surface.png"; normalTexture: "hardware/panel-normal.png"; }
+
+                        Component { width: 2368; height: 424; drawing: PerformArt; }
+                    }
+
+                    Lcd { position: [-0.209, 0.05, -0.074]; }
+
+                    PanelKey { key: "preset"; mx: 92; mz: 80; led: true; lit: info.bank == "preset"; }
+                    PanelKey { key: "internal"; mx: 110; mz: 80; led: true; lit: info.bank == "internal"; }
+                    PanelKey { key: "cartridge"; mx: 128; mz: 80; led: true; lit: info.bank == "cartridge"; }
+                    PanelKey { key: "toneDown"; mx: 150; mz: 80; tint: keyLight; }
+                    PanelKey { key: "toneUp"; mx: 168; mz: 80; tint: keyLight; }
+
+                    Knob { mx: 208; mz: 30; step: 1; maximum: 3; value <=> params.lineSelect; }
+                    Knob { mx: 243; mz: 30; step: 1; minimum: -1; maximum: 1; value <=> params.octave; }
+                    Knob { mx: 278; mz: 30; maximum: 60; value <=> params.detuneFine; }
+                    Knob { mx: 208; mz: 62; value <=> params.vibratoRate; }
+                    Knob { mx: 243; mz: 62; value <=> params.vibratoDepth; }
+                    Knob { mx: 278; mz: 62; value <=> params.portamentoTime; }
+
+                    PanelKey { key: "vibrato"; mx: 200; mz: 92; led: true; lit: params.vibratoOn > 0.5;
+                               onDown: if (params.vibratoDepth > 0) set (params.vibratoOn, params.vibratoOn > 0.5 ? 0 : 1); }
+                    PanelKey { key: "porta"; mx: 219.5; mz: 92; led: true; lit: params.portamentoOn > 0.5;
+                               onDown: set (params.portamentoOn, params.portamentoOn > 0.5 ? 0 : 1); }
+                    PanelKey { key: "solo"; mx: 239; mz: 92; led: true; lit: params.solo > 0.5; onDown: set (params.solo, params.solo > 0.5 ? 0 : 1); }
+                    PanelKey { key: "ring"; mx: 258.5; mz: 92; led: true; lit: params.ring > 0.5;
+                               onDown: { set (params.noise, 0); set (params.ring, params.ring > 0.5 ? 0 : 1); } }
+                    PanelKey { key: "noise"; mx: 278; mz: 92; led: true; lit: params.noise > 0.5;
+                               onDown: { set (params.ring, 0); set (params.noise, params.noise > 0.5 ? 0 : 1); } }
+
+                    Knob { mx: 317; mz: 26; maximum: 7; value <=> params.dco1WaveFirst; }
+                    Knob { mx: 346; mz: 26; maximum: 8; value <=> params.dco1WaveSecond; }
+                    Knob { mx: 375; mz: 26; value <=> params.dcw1Level1; }
+                    Knob { mx: 404; mz: 26; maximum: 9; value <=> params.dcw1KeyFollow; }
+                    Knob { mx: 433; mz: 26; value <=> params.line1Level; }
+                    Knob { mx: 462; mz: 26; maximum: 8; value <=> params.line1Multiple; }
+                    Fader { mx: 318; reversed: true; value <=> params.dcw1Rate1; }
+                    Fader { mx: 337; reversed: true; value <=> params.dcw1Rate2; }
+                    Fader { mx: 356; value <=> params.dcw1Level2; }
+                    Fader { mx: 375; reversed: true; value <=> params.dcw1Rate3; }
+                    Fader { mx: 404; reversed: true; value <=> params.dca1Rate1; }
+                    Fader { mx: 423; reversed: true; value <=> params.dca1Rate2; }
+                    Fader { mx: 442; value <=> params.dca1Level2; }
+                    Fader { mx: 461; reversed: true; value <=> params.dca1Rate3; }
+
+                    Knob { mx: 501; mz: 26; maximum: 7; value <=> params.dco2WaveFirst; }
+                    Knob { mx: 530; mz: 26; maximum: 8; value <=> params.dco2WaveSecond; }
+                    Knob { mx: 559; mz: 26; value <=> params.dcw2Level1; }
+                    Knob { mx: 588; mz: 26; maximum: 9; value <=> params.dcw2KeyFollow; }
+                    Knob { mx: 617; mz: 26; value <=> params.line2Level; }
+                    Knob { mx: 646; mz: 26; maximum: 8; value <=> params.line2Multiple; }
+                    Fader { mx: 502; reversed: true; value <=> params.dcw2Rate1; }
+                    Fader { mx: 521; reversed: true; value <=> params.dcw2Rate2; }
+                    Fader { mx: 540; value <=> params.dcw2Level2; }
+                    Fader { mx: 559; reversed: true; value <=> params.dcw2Rate3; }
+                    Fader { mx: 588; reversed: true; value <=> params.dca2Rate1; }
+                    Fader { mx: 607; reversed: true; value <=> params.dca2Rate2; }
+                    Fader { mx: 626; value <=> params.dca2Level2; }
+                    Fader { mx: 645; reversed: true; value <=> params.dca2Rate3; }
+                }
+            }
+        }
+    }
+}

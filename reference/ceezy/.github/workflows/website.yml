@@ -1,0 +1,73 @@
+name: Website
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/website.yml"
+      - "CMakeLists.txt"
+      - "cmake/**"
+      - "yup.yaml"
+      - "yup.lock"
+      - "assets/**"
+      - "patch/**"
+      - "ui/**"
+      - "source/**"
+      - "LICENSE"
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Cmajor runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.0-37 libasound2 libjack-jackd2-0
+
+      - uses: mymindstorm/setup-emsdk@v16
+        with:
+          version: 4.0.21
+
+      - name: Build standalone synth
+        run: |
+          source packaging/common.sh
+          emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_APP=OFF -DBUILD_TESTS=OFF -DBUILD_BENCHMARKS=OFF \
+            -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$RUNNER_TEMP/web"
+          cmake --build build/web --target "${PLUGIN_TARGET}_standalone_plugin"
+
+      - name: Stage website
+        run: |
+          source packaging/common.sh
+          mkdir site
+          cp "$RUNNER_TEMP/web/$PLUGIN_PRODUCT_NAME".* "$RUNNER_TEMP/web/mini-coi.js" LICENSE site/
+          mv "site/$PLUGIN_PRODUCT_NAME.html" site/index.html
+          test -s "site/$PLUGIN_PRODUCT_NAME.wasm"
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

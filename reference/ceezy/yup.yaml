@@ -1,0 +1,49 @@
+manifest: 1
+
+project:
+  name: ceezy
+  version: 0.1.0
+  description: A cross-platform application and audio plugin built with YUP.
+  company: YUP Audio
+  bundleId: audio.yup.ceezy
+  url: https://github.com/kunitoki/ceezy
+  email: support@yourcompany.com
+
+app:
+  name: "ceezy App"
+  bundleId: audio.yup.yuptemplate.app
+  category: public.app-category.music
+
+plugin:
+  name: "ceezy Plugin"
+  bundleId: audio.yup.ceezy.plugin
+  description: A CZ-101 phase distortion synthesizer built with Cmajor and YUP.
+  code: Cezy
+  manufacturerCode: "Yup!"
+  aaxNativeCode: CzNa
+  aaxAudiosuiteCode: CzAs
+  aaxCategory: AAX_ePlugInCategory_SWGenerators
+
+custom:
+  productName: ceezy
+  installerGuid: 28F190D9-1045-4E2D-B7BC-F7D875542C27
+  releasePlatforms: macos windows linux wasm ios android
+
+yup:
+  git: https://github.com/kunitoki/yup.git
+  branch: main
+
+dependencies:
+  yup_core:
+  yup_events:
+  yup_graphics:
+  yup_gui:
+  yup_gui_theme:
+  yup_gui_widgets:
+  yup_gui_markup:
+  yup_audio_processors:
+  yup_audio_gui:
+  yup_3d:
+  yup_renderer:
+  libpng:
+  cmajor: "^3.0.0"
