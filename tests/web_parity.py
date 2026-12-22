@@ -36,10 +36,10 @@ import parity  # noqa: E402
 
 NODE = os.environ.get("NODE", "node")
 
-# Known differences (README), measured but not judged. The noise tone's
-# phrase: its second note finds the first voice still sounding and takes
-# another, whose random state is its own; in Cmajor it is the processor's.
-INFORMATIVE = {"preset14-NOISE_DRUM-phrase"}
+# Known differences (README), measured but not judged; none at present (the
+# noise and vibrato cases of tests/parity.py's informative_cases() are not run
+# here).
+INFORMATIVE = set()
 
 
 def on(ms, pitch, channel=1):
