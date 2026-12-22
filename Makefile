@@ -37,7 +37,7 @@ help:
 	  '  make clean        Remove generated/, test-results/ and the build folders' \
 	  '' \
 	  'Variables: FAUST=$(FAUST) FAUSTRS=$(FAUSTRS) FAUSTPROBE=$(FAUSTPROBE) CMAJ=$(CMAJ) NODE=$(NODE) PORT=$(PORT)' \
-	  '  check-* need faustcheck 0.3 (python3 -m pip install -U faustcheck) and a faustprobe of December 2026' \
+	  '  check-* need faustcheck 0.3 or later (python3 -m pip install faustcheck) and a faustprobe of December 2026' \
 	  '  or later: FAUSTCHECK_ARGS="--faustprobe PATH", $$FAUSTPROBE_CPP (the C++ port) or faustprobe on the PATH'
 
 check:

@@ -19,7 +19,7 @@ make parity       # dsp/ (faustprobe, 8 voices + effect) vs cmaj render, 241 cas
 make web          # the WebAssembly modules with faust-rs (web/dsp, not tracked)
 make web-check    # the web engine in Node vs cmaj render, 260 cases
 make juce-check   # the plugin engine (C++ of faust-rs) vs cmaj render, the cases of web-check
-make check-robust # faustcheck 0.3 (pip install faustcheck): check-extremes, check-jumps, check-reinit, check-long, check-sr
+make check-robust # faustcheck 0.3 or later (python3 -m pip install faustcheck): check-extremes, check-jumps, check-reinit, check-long, check-sr
 make juce JUCE_DIR=~/JUCE  # the AU, VST3 and standalone plugin; make juce-snapshot checks it offscreen
 make help         # every target and variable
 ```
