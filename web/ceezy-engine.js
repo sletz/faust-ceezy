@@ -19,9 +19,12 @@
 //   for all the voices. The engine keeps them frame by frame and hands them
 //   to the voices: the vibrato to a voice that begins, and to every voice
 //   that plays when a key alone starts it again (`vibrato phase`, `vibrato
-//   wait`, `vibrato sync`), the random state before its next draw to a voice that
+//   wait`, `sync`), the random state before its next draw to a voice that
 //   draws in the block, with the number of voices that draw in turn
-//   (`noise seed hi/lo`, `noise stride`, `noise sync`).
+//   (`noise seed hi/lo`, `noise stride`, `noise sync`);
+// - followCount: the frames to the next retarget(), every 32 frames, when the
+//   envelopes of the held keys take the panel; handed to a voice that begins
+//   with the vibrato (`follow count`).
 import { FaustWasmDsp } from "./faust-wasm-dsp.js";
 
 export const blockSize = 128;
@@ -30,7 +33,7 @@ const numVoices = 8, maxHeld = 8;
 const f32 = Math.fround;
 // What rendering changes in the engine's record of a voice (renderFrom())
 const savedFields = ["active", "held", "waits", "note", "nextNote", "nextGlides", "age", "gate", "seen",
-  "noiseSync", "lfoSync"];
+  "noiseSync", "sync"];
 
 // scaleOf(): 0 to 15 as they are, then sixteen steps to every doubling.
 function scaleOf(panel) {
@@ -59,7 +62,7 @@ export class CeezyEngine {
         seen: 0,   // the gate the voice last rendered with
         noiseCount: 0,  // Voice.noiseCount: frames to its next draw
         noiseSync: 0,   // toggled to hand the voice a random state
-        lfoSync: 0,     // toggled to hand the voice the vibrato
+        sync: 0,        // toggled to hand the voice the vibrato and the follow count
         sounds: new Float32Array(blockSize),  // its `active` output, frame by frame
         begins: new Uint8Array(blockSize),    // frames where it began a note
       });
@@ -74,6 +77,8 @@ export class CeezyEngine {
     // The processor's vibrato (lfoPhase, lfoWait) before each frame of the block
     this.lfoPhase = new Float32Array(blockSize + 1);
     this.lfoWait = new Int32Array(blockSize + 1);
+    // main()'s followCount before each frame of the block
+    this.follow = new Int32Array(blockSize + 1);
     this.frame = 0;  // the frame of the block where a voice begins
     this.noiseState = 12345;
   }
@@ -128,7 +133,7 @@ export class CeezyEngine {
     if (!this.voices.some((v) => v.held || v.waits)) {
       this.lfoPhase[0] = 0;
       this.lfoWait[0] = Math.trunc(f32(f32(scaleOf(this.get("Vibrato_Delay")) * f32(0.0081912)) * this.rate));
-      for (const v of this.voices) if (v.active) this.syncVibrato(v);
+      for (const v of this.voices) if (v.active) this.syncProcessor(v);
     }
     if (this.isMono()) {
       if (this.heldNotes.length < maxHeld) this.heldNotes.push(note);
@@ -195,7 +200,7 @@ export class CeezyEngine {
     v.dsp.set("key", note);
     v.dsp.set("glides", glides ? 1 : 0);
     v.dsp.set("damp", 0);
-    this.syncVibrato(v);
+    this.syncProcessor(v);
     v.gate = v.seen === 1 ? 2 : 1;
     v.dsp.set("gate", v.gate);
   }
@@ -282,12 +287,13 @@ export class CeezyEngine {
     return active;
   }
 
-  /** The processor's vibrato before the frame `this.frame` of the block, to a voice. */
-  syncVibrato(v) {
-    v.lfoSync ^= 1;
+  /** The processor's vibrato and follow count before the frame `this.frame` of the block, to a voice. */
+  syncProcessor(v) {
+    v.sync ^= 1;
     v.dsp.set("vibrato_phase", this.lfoPhase[this.frame]);
     v.dsp.set("vibrato_wait", this.lfoWait[this.frame]);
-    v.dsp.set("vibrato_sync", v.lfoSync);
+    v.dsp.set("follow_count", this.follow[this.frame]);
+    v.dsp.set("sync", v.sync);
   }
 
   stop(v) {
@@ -298,11 +304,12 @@ export class CeezyEngine {
     v.dsp.set("gate", 0);
   }
 
-  /** vibrato(): the processor's vibrato before each frame of the block. */
-  vibratoFrames(frames) {
-    const p = this.lfoPhase, w = this.lfoWait;
+  /** main(): the processor's vibrato (vibrato()) and follow count before each frame of the block. */
+  processorFrames(frames) {
+    const p = this.lfoPhase, w = this.lfoWait, c = this.follow;
     const step = f32(f32(f32(0.05961) * scaleOf(this.get("Vibrato_Rate") + 1)) / this.rate);
     for (let i = 0; i < frames; i += 1) {
+      c[i + 1] = c[i] - 1 <= 0 ? 32 : c[i] - 1;
       p[i + 1] = p[i];
       w[i + 1] = w[i];
       if (w[i] > 0) { w[i + 1] = w[i] - 1; continue; }
@@ -343,17 +350,19 @@ export class CeezyEngine {
       // main(): with the power off, no voice plays and no key is held
       this.lfoPhase.fill(this.lfoPhase[0]);
       this.lfoWait.fill(this.lfoWait[0]);
+      this.follow.fill(this.follow[0]);
       this.heldNotes.length = 0;
       for (const v of this.voices) {
         if (v.held || v.waits || v.gate) { v.gate = 0; v.dsp.set("gate", 0); v.dsp.set("damp", 0); }
         Object.assign(v, { active: false, held: false, waits: false });
       }
     } else {
-      this.vibratoFrames(frames);
+      this.processorFrames(frames);
       active = this.renderFrom(0, frames, mix);
     }
     this.lfoPhase[0] = this.lfoPhase[frames];
     this.lfoWait[0] = this.lfoWait[frames];
+    this.follow[0] = this.follow[frames];
     this.effect.compute(frames);
     const l = this.effect.output(0), r = this.effect.output(1);
     let peak = 0;

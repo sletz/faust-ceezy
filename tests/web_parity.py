@@ -26,6 +26,7 @@ import json
 import math
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,15 @@ NODE = os.environ.get("NODE", "node")
 # voice in a Faust polyphonic host) are judged here: the engines hand the
 # voices the processor's (web:noise-*, web:vibrato-*).
 INFORMATIVE = set()
+
+
+def change(ms, endpoint, value):
+    """A parameter of the panel set during the render, at the start of a frame."""
+    return (ms, ("set", endpoint, float(value)))
+
+
+def is_change(message):
+    return isinstance(message, tuple)
 
 
 def on(ms, pitch, channel=1):
@@ -108,25 +118,72 @@ def web_cases():
         ("vibrato-waiting-voice", {**adsr("dca1", "99/99s,20/0"), "vibratoOn": 1, "vibratoRate": 70,
                                    "vibratoDepth": 50, "vibratoWave": 1},
          notes(*[(20 + 30 * k, 1000, 40 + k) for k in range(8)]) + notes((400, 1200, 70)), 1500),
+        # The panel changed during the notes: retarget() every 32 frames, for held keys only
+        ("change-sustain-level", adsr("dca1", "80/99,60/70s,40/0"),
+         notes((20, 1500, 48), (300, 1500, 55)) + [change(700, "dca1Level2", 30), change(1001, "dca1Level2", 90)],
+         1900),
+        ("change-attack-rate", adsr("dcw1", "10/99,50/40s,30/0"),
+         notes((20, 900, 52)) + [change(103, "dcw1Rate1", 80), change(337, "dcw1Level2", 70)], 1300),
+        ("change-after-release", adsr("dca1", "99/99s,25/0"),
+         notes((20, 300, 60), (20, 1200, 64)) + [change(400, "dca1Rate2", 90), change(640, "dca1Rate2", 5)], 1600),
+        ("change-pitch-envelope", {**adsr("dco1", "70/40,30/70s,50/0"), "dco1Sustain": 2},
+         notes((20, 800, 57)) + [change(211, "dco1Level2", 20), change(523, "dco1Rate2", 90)], 1200),
+        ("change-end-step", tone("ELECTRIC PIANO"),
+         notes((20, 1000, 60), (150, 1000, 67)) + [change(450, "dca1End", 2), change(451, "dca2Rate1", 60)], 1400),
+        ("change-two-lines", tone("STRING SECTION"),
+         notes((20, 1200, 50), (40, 1200, 57)) + [change(500, "dca2Level1", 40), change(800, "dcw2Rate2", 99)], 1600),
     ]
     return cases
 
 
 def snap_events(events, rate):
-    """(ms, bytes) -> (tick, frame, bytes), off the 512-frame starts of cmaj render's blocks."""
+    """(ms, message) -> (tick, frame, message), off the 512-frame starts of cmaj render's blocks
+    (a parameter change keeps its frame: it is no MIDI event)."""
     out = []
     for ms, msg in events:
         tick = ms
-        while int(round(tick * rate / 1000)) % 512 == 0:
+        while not is_change(msg) and int(round(tick * rate / 1000)) % 512 == 0:
             tick += 1
         out.append((tick, int(round(tick * rate / 1000)), msg))
     return out
 
 
+def automated_cmajor(patch, changes):
+    """The patch's processor in a graph with a processor that sends it the
+    parameter changes, each at the start of its frame."""
+    source = patch.parent / "Ceezy.cmajor"
+    text = source.read_text()
+    if text.count("processor Ceezy  [[ main ]]") != 1:
+        raise ValueError("processor Ceezy  [[ main ]] not found")
+    text = text.replace("processor Ceezy  [[ main ]]", "processor Ceezy")
+    # The host sets the endpoints of the main graph to their init values: the
+    # graph has the processor's, with their annotations, forwarded to it
+    panel = re.findall(r"^\s*(input (?:value|event) (?:float|bool)\s+(\w+)\s+\[\[.*?\]\];)", text, re.M)
+    endpoints = sorted({e for _, e, _ in changes})
+    lines = ["", "processor Automation", "{"]
+    lines += [f"    output event float {e};" for e in endpoints]
+    lines += ["", "    void main()", "    {", "        loop", "        {"]
+    for frame, e, v in changes:
+        lines.append(f"            if (frame == {frame}) {e} <- {v!r}f;")
+    lines += ["            ++frame;", "            advance();", "        }", "    }", "", "    int frame;", "}", "",
+              "graph Automated  [[ main ]]", "{",
+              "    input event std::midi::Message midiIn;", "    output stream float<2> out;"]
+    lines += [f"    {declaration}" for declaration, _ in panel]
+    lines += ["", "    node ceezy = Ceezy;", "    node automation = Automation;", "",
+              "    connection", "    {", "        midiIn -> ceezy.midiIn;"]
+    lines += [f"        {name} -> ceezy.{name};" for _, name in panel]
+    lines += [f"        automation.{e} -> ceezy.{e};" for e in endpoints]
+    lines += ["        ceezy.out -> out;", "    }", "}", ""]
+    source.write_text(text + "\n".join(lines))
+
+
 def render_cmajor(settings, events, frames, rate, folder):
     patch = parity.patched_cmajor(settings, folder)
-    parity.write_midi(folder / "notes.mid", [(t, m) for t, _, m in events], parity.TICKS_PER_QUARTER,
-                      parity.TEMPO_US)
+    changes = [(f, m[1], m[2]) for _, f, m in events if is_change(m)]
+    if changes:
+        automated_cmajor(patch, changes)
+    parity.write_midi(folder / "notes.mid", [(t, m) for t, _, m in events if not is_change(m)],
+                      parity.TICKS_PER_QUARTER, parity.TEMPO_US)
     out = folder / "cmajor.wav"
     subprocess.run([parity.CMAJ, "render", f"--length={frames}", f"--rate={rate}", "--channels=2",
                     f"--midi={folder / 'notes.mid'}", f"--output={out}", str(patch)],
@@ -137,7 +194,8 @@ def render_cmajor(settings, events, frames, rate, folder):
 def render_web(settings, events, frames, rate, folder):
     (folder / "case.json").write_text(json.dumps({
         "values": settings, "frames": frames, "sampleRate": rate,
-        "events": [[f, *m, *([0] * (3 - len(m)))] for _, f, m in events]}))
+        "events": [[f, *m, *([0] * (3 - len(m)))] if not is_change(m) else [f, m[1], m[2]]
+                   for _, f, m in events]}))
     subprocess.run([NODE, str(ROOT / "tests" / "render-web.mjs"), str(folder / "case.json"),
                     str(folder / "web.f32")], check=True, cwd=ROOT)
     samples = array.array("f")
@@ -148,7 +206,8 @@ def render_web(settings, events, frames, rate, folder):
 def render_juce(settings, events, frames, rate, folder):
     lines = [f"rate {rate}", f"frames {frames}"]
     lines += [f"value {k} {v!r}" for k, v in settings.items()]
-    lines += ["event {} {} {} {}".format(f, *m, *([0] * (3 - len(m)))) for _, f, m in events]
+    lines += ["event {} {} {} {}".format(f, *m, *([0] * (3 - len(m)))) if not is_change(m)
+              else f"set {f} {m[1]} {m[2]!r}" for _, f, m in events]
     (folder / "case.txt").write_text("\n".join(lines) + "\n")
     subprocess.run([str(ROOT / "generated" / "engine-render"), str(folder / "case.txt"),
                     str(folder / "juce.f32")], check=True, cwd=ROOT)

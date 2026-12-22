@@ -18,9 +18,12 @@
 //   for all the voices. The engine keeps them frame by frame and hands them
 //   to the voices: the vibrato to a voice that begins, and to every voice
 //   that plays when a key alone starts it again (`vibrato phase`, `vibrato
-//   wait`, `vibrato sync`), the random state before its next draw to a voice that
+//   wait`, `sync`), the random state before its next draw to a voice that
 //   draws in the block, with the number of voices that draw in turn
-//   (`noise seed hi/lo`, `noise stride`, `noise sync`).
+//   (`noise seed hi/lo`, `noise stride`, `noise sync`);
+// - followCount: the frames to the next retarget(), every 32 frames, when the
+//   envelopes of the held keys take the panel; handed to a voice that begins
+//   with the vibrato (`follow count`).
 // No JUCE here: juce/tools/EngineRender.cpp renders with it alone.
 #pragma once
 
@@ -94,7 +97,8 @@ public:
             v.glides = v.zones.find ("glides");
             v.wheel = v.zones.find ("Pitch Wheel");
             v.saved = std::make_unique<CeezyVoice>();
-            v.lfoSync = v.zones.find ("vibrato sync");
+            v.sync = v.zones.find ("sync");
+            v.followCount = v.zones.find ("follow count");
             v.lfoPhase = v.zones.find ("vibrato phase");
             v.lfoWait = v.zones.find ("vibrato wait");
             v.noiseSync = v.zones.find ("noise sync");
@@ -129,7 +133,7 @@ public:
             if (z.empty())
                 return false;
         for (const auto& v : voices)
-            if (! v.key || ! v.gate || ! v.damp || ! v.glides || ! v.wheel || ! v.lfoSync || ! v.lfoPhase || ! v.lfoWait
+            if (! v.key || ! v.gate || ! v.damp || ! v.glides || ! v.wheel || ! v.sync || ! v.followCount || ! v.lfoPhase || ! v.lfoWait
                 || ! v.noiseSync || ! v.noiseHi || ! v.noiseLo || ! v.noiseStride)
                 return false;
         return true;
@@ -153,6 +157,7 @@ public:
         rate = float (sampleRate);
         lfoPhase[0] = 0.0f;
         lfoWait[0] = 0;
+        follow[0] = 0;
         frame = 0;
         noiseState = 12345;
     }
@@ -242,6 +247,7 @@ public:
             // main(): with the power off, no voice plays and no key is held
             std::fill (lfoPhase.begin() + 1, lfoPhase.end(), lfoPhase[0]);
             std::fill (lfoWait.begin() + 1, lfoWait.end(), lfoWait[0]);
+            std::fill (follow.begin() + 1, follow.end(), follow[0]);
             heldNotes.clear();
             for (auto& v : voices)
             {
@@ -256,11 +262,12 @@ public:
         }
         else
         {
-            vibratoFrames (frames);
+            processorFrames (frames);
             stats.active = renderFrom (0, frames, mix);
         }
         lfoPhase[0] = lfoPhase[size_t (frames)];
         lfoWait[0] = lfoWait[size_t (frames)];
+        follow[0] = follow[size_t (frames)];
         FAUSTFLOAT* ins[3] = { effectIn[0].data(), effectIn[1].data(), effectIn[2].data() };
         FAUSTFLOAT* outs[2] = { left, right };
         effect->compute (frames, ins, outs);
@@ -276,7 +283,7 @@ private:
         std::unique_ptr<CeezyVoice> saved; // its state before a block that may be rendered again
         ZoneMap zones;
         FAUSTFLOAT *key = nullptr, *gate = nullptr, *damp = nullptr, *glides = nullptr, *wheel = nullptr;
-        FAUSTFLOAT *lfoSync = nullptr, *lfoPhase = nullptr, *lfoWait = nullptr;
+        FAUSTFLOAT *sync = nullptr, *followCount = nullptr, *lfoPhase = nullptr, *lfoWait = nullptr;
         FAUSTFLOAT *noiseSync = nullptr, *noiseHi = nullptr, *noiseLo = nullptr, *noiseStride = nullptr;
         bool active = false, held = false, waits = false;
         int note = 0, nextNote = 0;
@@ -286,7 +293,7 @@ private:
         float seen = 0;      // the gate the voice last rendered with
         int noiseCount = 0;  // Voice.noiseCount: frames to its next draw
         int noiseToggle = 0; // toggled to hand the voice a random state
-        int lfoToggle = 0;   // toggled to hand the voice the vibrato
+        int syncToggle = 0;  // toggled to hand the voice the vibrato and the follow count
         std::array<FAUSTFLOAT, blockSize> sounds {}; // its `active` output, frame by frame
         std::array<bool, blockSize> begins {};       // frames where it began a note
         std::array<std::array<FAUSTFLOAT, blockSize>, 3> out {};
@@ -299,13 +306,13 @@ private:
             bool nextGlides;
             uint64_t age;
             float gateValue, seen;
-            int noiseToggle, lfoToggle;
+            int noiseToggle, syncToggle;
         } savedFields {};
 
         void save()
         {
             *saved = *dsp;
-            savedFields = { active, held, waits, note, nextNote, nextGlides, age, gateValue, seen, noiseToggle, lfoToggle };
+            savedFields = { active, held, waits, note, nextNote, nextGlides, age, gateValue, seen, noiseToggle, syncToggle };
         }
 
         void restore()
@@ -322,7 +329,7 @@ private:
             gateValue = f.gateValue;
             seen = f.seen;
             noiseToggle = f.noiseToggle;
-            lfoToggle = f.lfoToggle;
+            syncToggle = f.syncToggle;
         }
 
         void run (int frames)
@@ -366,6 +373,8 @@ private:
     // The processor's vibrato (lfoPhase, lfoWait) before each frame of the block
     std::array<float, blockSize + 1> lfoPhase {};
     std::array<int, blockSize + 1> lfoWait {};
+    // main()'s followCount before each frame of the block
+    std::array<int, blockSize + 1> follow {};
     int frame = 0; // the frame of the block where a voice begins
     int32_t noiseState = 12345;
 
@@ -382,12 +391,13 @@ private:
         return int32_t ((uint32_t (x) * 1103515245u + 12345u) & 0x7fffffffu);
     }
 
-    // vibrato(): the processor's vibrato before each frame of the block.
-    void vibratoFrames (int frames)
+    // main(): the processor's vibrato (vibrato()) and follow count before each frame of the block.
+    void processorFrames (int frames)
     {
         const float step = 0.05961f * scaleOf (get (vibratoRate) + 1.0f) / rate;
         for (size_t i = 0; i < size_t (frames); ++i)
         {
+            follow[i + 1] = follow[i] - 1 <= 0 ? 32 : follow[i] - 1;
             lfoPhase[i + 1] = lfoPhase[i];
             lfoWait[i + 1] = lfoWait[i];
             if (lfoWait[i] > 0)
@@ -528,13 +538,14 @@ private:
         return active;
     }
 
-    // The processor's vibrato before the frame `frame` of the block, to a voice.
-    void syncVibrato (Voice& v)
+    // The processor's vibrato and follow count before the frame `frame` of the block, to a voice.
+    void syncProcessor (Voice& v)
     {
-        v.lfoToggle ^= 1;
+        v.syncToggle ^= 1;
         *v.lfoPhase = lfoPhase[size_t (frame)];
         *v.lfoWait = FAUSTFLOAT (lfoWait[size_t (frame)]);
-        *v.lfoSync = FAUSTFLOAT (v.lfoToggle);
+        *v.followCount = FAUSTFLOAT (follow[size_t (frame)]);
+        *v.sync = FAUSTFLOAT (v.syncToggle);
     }
 
     void noteOn (int note)
@@ -546,7 +557,7 @@ private:
             lfoWait[0] = int (scaleOf (get (vibratoDelay)) * 0.0081912f * rate);
             for (auto& v : voices)
                 if (v.active)
-                    syncVibrato (v);
+                    syncProcessor (v);
         }
         if (isMono())
         {
@@ -638,7 +649,7 @@ private:
         *v.key = FAUSTFLOAT (note);
         *v.glides = glides ? 1 : 0;
         *v.damp = 0;
-        syncVibrato (v);
+        syncProcessor (v);
         v.gateValue = v.seen == 1 ? 2 : 1;
         *v.gate = v.gateValue;
     }

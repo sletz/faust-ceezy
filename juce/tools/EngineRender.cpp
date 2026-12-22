@@ -4,8 +4,9 @@
 //       Renders a case of tests/web_parity.py --engine juce, as
 //       tests/render-web.mjs renders it with the web engine. CASE.txt, one
 //       item a line: "rate 48000", "frames 96000", "value <endpoint id> <value>",
-//       "event <frame> <status> <data1> <data2>". Events apply at the start of
-//       their frame; OUT.f32 is interleaved stereo float32.
+//       "event <frame> <status> <data1> <data2>", "set <frame> <endpoint id>
+//       <value>" (a parameter of the panel changed during the render). Events
+//       apply at the start of their frame; OUT.f32 is interleaved stereo float32.
 //   engine-render --tones OUTDIR
 //       The 32 tones of the preset and internal memories as the plugin
 //       recalls them (CeezyPanel::recall()), note 60 at velocity 100 for 1 s
@@ -31,6 +32,8 @@ namespace
 struct Event
 {
     int frame, status, d1, d2;
+    int param = -1; // a parameter set to `value` instead of a MIDI message
+    float value = 0;
 };
 
 std::vector<float> render (ceezy::Engine& engine, std::vector<Event> events, int frames)
@@ -44,7 +47,10 @@ std::vector<float> render (ceezy::Engine& engine, std::vector<Event> events, int
         while (next < events.size() && events[next].frame <= t)
         {
             const auto& e = events[next++];
-            engine.midi (e.status, e.d1, e.d2);
+            if (e.param >= 0)
+                engine.set (e.param, e.value);
+            else
+                engine.midi (e.status, e.d1, e.d2);
         }
         const int until = next < events.size() ? events[next].frame : frames;
         const int n = std::min ({ ceezy::Engine::blockSize, frames - t, until - t });
@@ -106,6 +112,19 @@ int renderCase (const char* casePath, const char* outPath)
         {
             Event e {};
             s >> e.frame >> e.status >> e.d1 >> e.d2;
+            events.push_back (e);
+        }
+        else if (what == "set")
+        {
+            Event e {};
+            std::string id;
+            s >> e.frame >> id >> e.value;
+            e.param = ceezy::paramIndex (id.c_str());
+            if (e.param < 0)
+            {
+                std::fprintf (stderr, "unknown parameter %s\n", id.c_str());
+                return 2;
+            }
             events.push_back (e);
         }
     }

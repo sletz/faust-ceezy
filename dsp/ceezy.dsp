@@ -51,17 +51,21 @@ glides = nentry("glides [hide:1]", 1, 0, 1, 1);
 // voices (vibrato(), noiseState). A host that keeps them as it does hands
 // each voice their state; a Faust polyphonic host leaves the defaults, and
 // each voice has its own (README, known differences).
-//   vibrato phase, vibrato wait: the processor's vibrato (lfoPhase, lfoWait)
-//   before the frame, taken when `vibrato sync` changes: by a voice that
-//   begins, and by every voice that sounds when a key alone starts the
-//   vibrato again. Without, the voice's own starts with its note.
+//   vibrato phase, vibrato wait, follow count: the processor's vibrato
+//   (lfoPhase, lfoWait) and the frames to its next retarget() (followCount)
+//   before the frame, taken when `sync` changes: by a voice that begins, and
+//   by every voice that sounds when a key alone starts the vibrato again.
+//   Without, the voice's own vibrato starts with its note, and its own count
+//   with its first frame.
 //   noise seed hi, lo: the random state (noiseState, 31 bits in two halves
 //   that a float control holds exactly) before the next draw of the voice;
 //   taken when `noise sync` changes. noise stride: the voices rendered, the
 //   draws of the processor from one draw of the voice to its next.
-lfoSync     = nentry("vibrato sync [hide:1]", 0, 0, 1, 1);
+hostSync    = nentry("sync [hide:1]", 0, 0, 1, 1);
 lfoPhaseIn  = hslider("vibrato phase [hide:1]", 0, 0, 1, 1.0 / 16777216.0);
 lfoWaitIn   = nentry("vibrato wait [hide:1]", 0, 0, 16777216, 1);
+followIn    = nentry("follow count [hide:1]", 0, 0, 32, 1);
+synced      = hostSync != hostSync';
 noiseSync   = nentry("noise sync [hide:1]", 0, 0, 1, 1);
 noiseSeedHi = nentry("noise seed hi [hide:1]", 0, 0, 32767, 1);
 noiseSeedLo = nentry("noise seed lo [hide:1]", 0, 0, 65535, 1);
@@ -184,12 +188,15 @@ dampSpeed = 0.0012015 * chipSpeed(107);
 // A Stage of one envelope: (value, step, finished, damped), the last for the
 // damp() state the Cmajor stage keeps in its target and increment.
 //   on: begin() (value 0, step 0); dmp: damp(); rel: release(); hd: the key
-//   is held. The events come in as arguments: line 2 computes only on some
-//   frames (voice), where delays of its own would miss them.
+//   is held; fol: the frame of retarget() (follows). The events come in as
+//   arguments: line 2 computes only on some frames (voice), where delays of
+//   its own would miss them.
 //   run: the frame renders this line (render() ticks it).
-// The target and the increment of the step are computed from the panel as it
-// is, which Cmajor's retarget() does for held keys every 32 frames.
-stage(k, ts, follow, run, on, hd, rel, dmp) = loop ~ (_, _, _, _) : (_, !, _, !)
+// The stage keeps the target and the increment that enter() gave its step,
+// from the panel as it was: at begin(), at release(), when the step follows
+// another, and every 32 frames for a held key (retarget()). A tail goes on
+// as it was released.
+stage(k, ts, follow, run, on, hd, rel, dmp, fol) = loop ~ (_, _, _, _, _) : (_, !, _, !, !)
 with {
     endS = stepEnd;
     stepEnd = ofTone(ts, endP(k));
@@ -197,30 +204,39 @@ with {
     rateAt(st) = stepOf(ts, k, rateP, st);
     levelAt(st) = stepOf(ts, k, levelP, st);
     ends(st) = st >= endS - 1;
-    targetAt(st, d) = if(d > 0, 0.0, if(ends(st), 0.0, levelOf(k, levelAt(st), follow)));
-    incAt(st, d) = if(d > 0, dampSpeed, speedOf(k, rateAt(st), follow, ends(st))) / sr;
+    // enter(): the target and the increment of a step
+    targetAt(st) = if(ends(st), 0.0, levelOf(k, levelAt(st), follow));
+    incAt(st) = speedOf(k, rateAt(st), follow, ends(st)) / sr;
 
-    loop(v, s, f, d) = v2, s2, f2, d1
+    // (value, step, finished, target, increment): Cmajor's Stage
+    loop(v, s, f, t, i) = v2, s2, f2, t2, i2
     with {
         // release(): from the step after the sustain point when the envelope
         // waited there, else from the last step.
-        waited = (s == susS - 1) & (v == targetAt(s, d));
+        waited = (s == susS - 1) & (v == t);
         relStep = if(waited, s + 1, max(0, endS - 1));
+        releases = rel & (f == 0);
+        damps = dmp & (k == 2);
         v1 = if(on, 0.0, v);
-        s1 = if(on, 0, if(dmp & (k == 2), 7, if(rel & (f == 0), relStep, s)));
+        s1 = if(on, 0, if(damps, 7, if(releases, relStep, s)));
         f1 = if(on, 0, f);
-        d1 = if(on, 0, if(dmp & (k == 2), 1, d));
+        // damp(): the last step, falling to 0 at its own speed. begin(),
+        // release() and retarget() (a held key, a step that plays) enter s1.
+        enters = on | releases | (fol & run & hd & (f1 == 0));
+        t1 = if(damps, 0.0, if(enters, targetAt(s1), t));
+        i1 = if(damps, dampSpeed / sr, if(enters, incAt(s1), i));
 
-        // tick()
-        target = targetAt(s1, d1);
-        inc = incAt(s1, d1);
-        distance = target - v1;
-        moving = abs(distance) > inc;
+        // tick(): the next step entered when the target is reached
+        distance = t1 - v1;
+        moving = abs(distance) > i1;
         ticks = run & (f1 == 0);
-        v2 = if(ticks, if(moving, v1 + if(distance > 0.0, inc, 0.0 - inc), target), v1);
-        last = ends(s1) | (d1 > 0);
+        v2 = if(ticks, if(moving, v1 + if(distance > 0.0, i1, 0.0 - i1), t1), v1);
+        last = ends(s1);
         f2 = if(ticks & (moving == 0) & last, 1, f1);
-        s2 = if(ticks & (moving == 0) & (last == 0) & ((hd & (s1 == susS - 1)) == 0), s1 + 1, s1);
+        advances = ticks & (moving == 0) & (last == 0) & ((hd & (s1 == susS - 1)) == 0);
+        s2 = if(advances, s1 + 1, s1);
+        t2 = if(advances, targetAt(s2), t1);
+        i2 = if(advances, incAt(s2), i1);
     };
 };
 
@@ -272,15 +288,14 @@ with {
 
 // vibrato(): the vibrato in semitones, once its delay has passed. Cmajor has
 // one for every voice, started again by a key that is alone (noteOn()); the
-// voice takes its state from the host (vibrato sync) and moves with it from
-// there, or starts its own with its note.
+// voice takes its state from the host (sync) and moves with it from there,
+// or starts its own with its note.
 vibrato = loop ~ (_, _) : (!, !, _)
 with {
-    sync = lfoSync != lfoSync';
     loop(p, w) = p2, w2, out
     with {
-        p0 = if(sync, lfoPhaseIn, if(onset, 0.0, p));
-        w0 = if(sync, int(lfoWaitIn), if(onset, int(scaleOf(vibratoDelay) * 0.0081912 * sr), w));
+        p0 = if(synced, lfoPhaseIn, if(onset, 0.0, p));
+        w0 = if(synced, int(lfoWaitIn), if(onset, int(scaleOf(vibratoDelay) * 0.0081912 * sr), w));
         waits = (w0 > 0) & (power > 0);
         pa = p0 + 0.05961 * scaleOf(vibratoRate + 1.0) / sr;
         pb = if(pa >= 1.0, pa - 1.0, pa);
@@ -293,6 +308,20 @@ with {
                if(vibratoWave < 2.5, depth * (1.0 - 2.0 * q),
                   if(q < 0.5, 0.0, depth))));
         out = if(waits | (power <= 0), 0.0, wave);
+    };
+};
+
+// main(): `follows` every 32 frames (followFrames), when retarget() takes
+// the panel into the envelopes of the held keys. The count is the
+// processor's (sync), else the voice's own.
+follows = loop ~ _ : (!, _)
+with {
+    loop(c) = c2, pulse
+    with {
+        c0 = if(synced, int(followIn), c);
+        c1 = if(power > 0, c0 - 1, c0);
+        pulse = (power > 0) & (c1 <= 0);
+        c2 = if(pulse, 32, c1);
     };
 };
 
@@ -350,12 +379,12 @@ with {
 //==============================================================================
 // One line of a voice (the loop of render() over the lines).
 //   L: 0 or 1; run: the voice renders this frame; pitch: note + glide + shift.
-//   on, hd, rel, dmp: onset, held, release, dampEv (stage).
+//   on, hd, rel, dmp, fol: onset, held, release, dampEv, follows (stage).
 // Outputs: the sample, whether the line sounds, whether its volume is done.
 
 smoothing = 1.0 - exp(-1.0 / (0.002 * ma.SR));
 
-line(L, run, pitch, noiseOff, on, hd, rel, dmp) = phaseLoop ~ (_, _, _) : (!, !, !, _, _, _)
+line(L, run, pitch, noiseOff, on, hd, rel, dmp, fol) = phaseLoop ~ (_, _, _) : (!, !, !, _, _, _)
 with {
     ts = if(L == 0, toneOf0, toneOf1);
     runL = run & ((L == 0) | twoLines);
@@ -364,9 +393,9 @@ with {
     ampFollow = ba.sAndH(on, floor(part * ampFollowOf(ofTone(ts, ampFollowP)) / 256.0));
     waveFollow = ba.sAndH(on, floor(part * waveFollowOf(ofTone(ts, waveFollowP)) / 256.0));
 
-    pitchEnv = stage(0, ts, 0.0, runL, on, hd, rel, dmp) : (_, !);
-    waveEnv = stage(1, ts, waveFollow, runL, on, hd, rel, dmp) : (_, !);
-    ampEnv = stage(2, ts, ampFollow, runL, on, hd, rel, dmp);
+    pitchEnv = stage(0, ts, 0.0, runL, on, hd, rel, dmp, fol) : (_, !);
+    waveEnv = stage(1, ts, waveFollow, runL, on, hd, rel, dmp, fol) : (_, !);
+    ampEnv = stage(2, ts, ampFollow, runL, on, hd, rel, dmp, fol);
     ampV = ampEnv : (_, !);
     ampF = ampEnv : (!, _);
 
@@ -408,7 +437,8 @@ with {
         run = (power > 0) & (live > 0);
         pitch = float(key) + glide(run) + shift;
         noiseOff = noiseOffset(run);
-        l0 = line(0, run, pitch, noiseOff, onset, held, release, dampEv);
+        fol = follows;
+        l0 = line(0, run, pitch, noiseOff, onset, held, release, dampEv, fol);
         // Line 2 is computed on the frames of a tone with two lines only
         // (render(): `if (line == 1 && ! twoLines) break;`), and on those of
         // the events that begin(), stop() and start() apply to both lines;
@@ -417,7 +447,7 @@ with {
         // (`ondemand` is a primitive of faust-rs; scripts/portable_voice.py
         // writes the voice without it, line 2 computed on every frame, for a
         // Faust compiler that does not have it.)
-        l1 = (twoLines | onset | release | dampEv, run, pitch, noiseOff, onset, held, release, dampEv)
+        l1 = (twoLines | onset | release | dampEv, run, pitch, noiseOff, onset, held, release, dampEv, fol)
            : ondemand(line(1));
         s0 = l0 : (_, !, !);
         s1 = l1 : (_, !, !);
